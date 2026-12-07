@@ -19,6 +19,7 @@ import { parseProject, serialize } from '../src/core/storage';
 import { colName } from '../src/core/xlsx';
 import { convexOverlap, polygonArea, rectCorners, wallPieces } from '../src/core/geometry';
 import { compressGuid, exportIFC, ifcGuid, ifcGuidFor } from '../src/core/ifc';
+import { importIFC } from '../src/core/ifcimport';
 import { exportBCF } from '../src/core/bcf';
 import { crc32 } from '../src/core/zip';
 import { boq, quantities, schedule } from '../src/core/quantities';
@@ -470,5 +471,76 @@ describe('contour clipping', () => {
   it('removes the part of a line inside the pad', () => {
     const out = clipOutside([[{ x: 0, y: 5 }, { x: 10, y: 5 }]], [{ x: 2, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 10 }, { x: 2, y: 10 }]);
     expect(out).toEqual([[{ x: 0, y: 5 }, { x: 2, y: 5 }], [{ x: 4, y: 5 }, { x: 10, y: 5 }]]);
+  });
+});
+
+describe('IFC import', () => {
+  it('round-trips the demo building through exportIFC', () => {
+    const p = generateBuilding();
+    const { project: q, report } = importIFC(exportIFC(p));
+    expect(report.unitScale).toBe(1);
+    expect(q.levels.map((l) => l.elevation)).toEqual([...p.levels].sort((a, b) => a.elevation - b.elevation).map((l) => l.elevation));
+    for (const k of ['wall', 'column', 'beam', 'slab', 'door', 'window', 'room', 'mep'] as const) {
+      expect([k, q.elements.filter((e) => e.kind === k).length]).toEqual([k, p.elements.filter((e) => e.kind === k).length]);
+    }
+    const sum = (pp: typeof p, k: string, key: 'volume' | 'area' | 'length' | 'netArea') => pp.elements.filter((e) => e.kind === k).reduce((s, e) => s + (quantities(e, pp)[key] ?? 0), 0);
+    expect(sum(q, 'wall', 'netArea')).toBeCloseTo(sum(p, 'wall', 'netArea'), 1);
+    expect(sum(q, 'slab', 'volume')).toBeCloseTo(sum(p, 'slab', 'volume'), 2);
+    expect(sum(q, 'beam', 'volume')).toBeCloseTo(sum(p, 'beam', 'volume'), 2);
+    expect(sum(q, 'column', 'volume')).toBeCloseTo(sum(p, 'column', 'volume'), 2);
+    expect(sum(q, 'mep', 'length')).toBeCloseTo(sum(p, 'mep', 'length'), 2);
+    expect(sum(q, 'room', 'area')).toBeCloseTo(sum(p, 'room', 'area'), 2);
+    // doors keep their size and stay on the same wall position
+    const d0 = p.elements.find((e) => e.kind === 'door' && e.mark === 'D01')!;
+    const d1 = q.elements.find((e) => e.kind === 'door' && e.mark === 'D01')!;
+    expect(d1 && d1.kind === 'door' && d0.kind === 'door' && [d1.width, d1.height]).toEqual([d0.kind === 'door' && d0.width, d0.kind === 'door' && d0.height]);
+    const m = q.elements.find((e) => e.kind === 'mep' && e.service === 'duct');
+    expect(m && m.kind === 'mep' && m.system).toBe('Supply Air');
+  });
+
+  it('reads millimetre units, mapped items and nested placements', () => {
+    const ifc = `ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC2X3'));ENDSEC;
+DATA;
+#1=IFCPROJECT('p',$,'MM test',$,$,$,$,(#20),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#10=IFCCARTESIANPOINT((0.,0.,0.));
+#11=IFCDIRECTION((0.,0.,1.));
+#12=IFCDIRECTION((1.,0.,0.));
+#13=IFCAXIS2PLACEMENT3D(#10,$,$);
+#14=IFCLOCALPLACEMENT($,#13);
+#15=IFCCARTESIANPOINT((0.,0.,3000.));
+#16=IFCAXIS2PLACEMENT3D(#15,$,$);
+#17=IFCLOCALPLACEMENT(#14,#16);
+#18=IFCBUILDINGSTOREY('s',$,'Level 2',$,$,#17,$,$,.ELEMENT.,3000.);
+#19=IFCBUILDINGSTOREY('s0',$,'Level 1',$,$,#14,$,$,.ELEMENT.,0.);
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);
+#30=IFCCARTESIANPOINT((5000.,2000.,0.));
+#31=IFCDIRECTION((0.,1.,0.));
+#32=IFCAXIS2PLACEMENT3D(#30,#11,#31);
+#33=IFCLOCALPLACEMENT(#17,#32);
+#40=IFCAXIS2PLACEMENT2D(#41,$);
+#41=IFCCARTESIANPOINT((2000.,0.));
+#42=IFCRECTANGLEPROFILEDEF(.AREA.,$,#40,4000.,200.);
+#43=IFCEXTRUDEDAREASOLID(#42,#13,#11,2800.);
+#44=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#43));
+#45=IFCREPRESENTATIONMAP(#13,#44);
+#46=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#10,$,$);
+#47=IFCMAPPEDITEM(#45,#46);
+#48=IFCSHAPEREPRESENTATION(#20,'Body','MappedRepresentation',(#47));
+#49=IFCPRODUCTDEFINITIONSHAPE($,$,(#48));
+#50=IFCWALLSTANDARDCASE('w',$,'Basic Wall:Generic 200:12345',$,'Concrete wall',#33,#49,'12345');
+#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('r',$,$,$,(#50),#18);
+#70=IFCFURNISHINGELEMENT('f',$,'Chair',$,$,#33,#49,$);
+ENDSEC;
+END-ISO-10303-21;`;
+    const { project: q, report } = importIFC(ifc);
+    expect(report.unitScale).toBe(0.001);
+    expect(q.levels.map((l) => [l.name, l.elevation])).toEqual([['Level 1', 0], ['Level 2', 3]]);
+    const w = q.elements.find((e) => e.kind === 'wall')!;
+    expect(w.kind === 'wall' && [w.a, w.b, w.thickness, w.height, w.baseOffset, w.material]).toEqual([{ x: 5, y: 2 }, { x: 5, y: 6 }, 0.2, 2.8, 0, 'concrete']);
+    expect(w.levelId).toBe(q.levels[1].id);
+    expect(report.skipped.IFCFURNISHINGELEMENT).toBe(1);
   });
 });

@@ -9,6 +9,7 @@ import { exportBCF, type BcfViewpoint } from './core/bcf';
 import { guessUnits, parseDXF, toUnderlay, type ImportUnits, type ParsedDXF } from './core/dxfimport';
 import { runChecks } from './core/clash';
 import { exportIFC } from './core/ifc';
+import { importIFC } from './core/ifcimport';
 import { autosave, download, loadAutosave, parseProject, pickFile, pickNamedFile, safeName, serialize } from './core/storage';
 import { Store, uid } from './core/store';
 import type { Element, Kind, ToolId, Vec2, Wall } from './core/types';
@@ -195,6 +196,29 @@ const file = {
     store.dirty = false;
     toast('Project saved');
   },
+  async importIFC() {
+    let picked: { name: string; text: string };
+    try {
+      picked = await pickNamedFile('.ifc');
+    } catch (e) {
+      if ((e as Error).message !== 'cancelled') toast(`Could not read file: ${(e as Error).message}`);
+      return;
+    }
+    if (store.dirty && !confirm('Open this IFC as a new project? Unsaved changes in the current project will be lost.')) return;
+    try {
+      const { project, report } = importIFC(picked.text, { name: picked.name.replace(/\.ifc$/i, '') });
+      store.setProject(project);
+      plan.zoomExtents();
+      viewer.home();
+      const got = Object.entries(report.imported).map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`).join(', ');
+      const skipped = Object.entries(report.skipped).map(([k, n]) => `${n} × ${k}`).join(', ');
+      toast(`IFC (${report.schema}) imported: ${got || 'nothing'}`);
+      if (skipped || report.warnings.length) console.info('[IFC import]', { skipped: report.skipped, warnings: report.warnings });
+      showImportReport(picked.name, got, skipped, report.warnings, report.storeys, report.unitScale);
+    } catch (e) {
+      toast(`IFC import failed: ${(e as Error).message}`);
+    }
+  },
   exportIFC() {
     download(`${safeName(store.project.name)}.ifc`, exportIFC(store.project), 'application/x-step');
     toast('Exported IFC4');
@@ -315,10 +339,25 @@ function generate(v: { name?: string; baysX?: number; baysY?: number; spanX?: nu
   toast(`Generated ${store.project.elements.length} elements`);
 }
 
+function showImportReport(name: string, got: string, skipped: string, warnings: string[], storeys: number, unit: number) {
+  const box = h('div', { class: 'overlay' });
+  box.append(h('div', { class: 'dialog', onclick: (e: Event) => e.stopPropagation() },
+    h('h2', {}, `Imported ${name}`),
+    h('p', {}, `${storeys} storey${storeys === 1 ? '' : 's'} · length unit ${unit === 1 ? 'm' : unit === 0.001 ? 'mm' : `${unit} m`}`),
+    h('p', {}, h('b', {}, 'Imported: '), got || 'nothing'),
+    skipped ? h('p', { class: 'muted' }, h('b', {}, 'Not imported (no matching AFAD element): '), skipped) : null,
+    warnings.length ? h('ul', { class: 'muted' }, ...warnings.slice(0, 8).map((w) => h('li', {}, w))) : null,
+    h('p', { class: 'muted' }, 'Elements are fitted to editable AFAD walls, columns, beams, slabs, openings, rooms and ducts/pipes. Check sloped or curved geometry.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => box.remove() }, 'OK'))));
+  box.addEventListener('click', () => box.remove());
+  document.body.append(box);
+}
+
 $('filemenu').append(
   h('button', { class: 'btn', onclick: file.newProject }, 'New'),
   h('button', { class: 'btn', onclick: file.open }, 'Open'),
   h('button', { class: 'btn', onclick: file.save, title: 'Ctrl+S' }, 'Save'),
+  h('button', { class: 'btn', onclick: file.importIFC, title: 'Open an IFC 2x3 / IFC4 model (Revit, ArchiCAD, Tekla…) as editable elements' }, 'Import IFC'),
   h('button', { class: 'btn', onclick: file.exportIFC, title: 'Export the model as IFC4' }, 'Export IFC'),
   h('button', { class: 'btn primary', onclick: file.publish, title: 'Plans, elevations, sections and sheets → PDF / DXF / DWG (Ctrl+P)' }, 'Publish…'),
   h('button', { class: 'btn', onclick: file.generate, title: 'Parametric building generator' }, 'Generate…'),
@@ -491,6 +530,7 @@ const commands = (): Command[] => [
   { id: 'open', title: 'Open project…', group: 'File', run: file.open },
   { id: 'save', title: 'Save project', group: 'File', keys: 'Ctrl S', run: file.save },
   { id: 'ifc', title: 'Export IFC4', group: 'File', run: file.exportIFC },
+  { id: 'importifc', title: 'Import IFC model', group: 'File', run: () => file.importIFC() },
   { id: 'bcf', title: 'Export clashes & issues as BCF 2.1', group: 'Coordinate', run: () => file.exportBCF() },
   { id: 'xlsx', title: 'Export schedules, BOQ and OTTV to Excel (.xlsx)', group: 'File', run: () => exportXLSX(store) },
   { id: 'importcad', title: 'Import CAD (DXF) underlay', group: 'File', run: () => file.importCAD() },
@@ -693,6 +733,11 @@ window.afad = {
   plan,
   viewer,
   exportIFC: () => exportIFC(store.project),
+  importIFC: (text: string) => {
+    const r = importIFC(text);
+    store.setProject(r.project);
+    return r.report;
+  },
   exportDXF: (levelId = store.activeLevelId) => exportDXF(store.project, levelId),
   exportBCF: () => file.exportBCF(),
   ottv: () => computeOTTV(store.project),
