@@ -19,18 +19,22 @@ and needs no server or CAD kernel.
 | **Schedules** | Schedules for walls, doors, windows, rooms, floors, columns and beams. Each has totals, row-click-to-select and CSV export. |
 | **5D cost (BOQ)** | Bill of quantities priced by material (m³, m² or kg) and by item (doors and windows). Unit rates are editable, and it reports cost per m² of room area. The default currency is RM. |
 | **Coordination** | Clash detection between walls, columns and beams, with the overlap size in mm. Wall joins and beam-to-column connections are ignored. It also gives Revit-style warnings: overlapping openings, openings that don't fit their wall, duplicate instances and too-short walls. Click an issue to select and zoom to it. |
-| **Exchange** | **IFC4 export**: storeys, extruded solids, `IfcOpeningElement` voids filled by doors and windows, spaces and materials. **DXF (R12) export** of the active floor plan, with layers. The native format is `.afad.json`. |
+| **Drawings & sheets** | **Publish** (`Ctrl P`) generates floor plans, the four elevations and sections A-A / B-B straight from the model. Elevations and sections use exact hidden-line removal, and cut walls, slabs and beams are hatched. Each view goes on an ISO A0–A4 sheet at an automatic or fixed scale (1:20–1:1000). Sheets carry a border, title block, AFAD logo and north arrow. Plans get grid chain dimensions, overall dimensions and section marks. You get a live preview of every sheet, and the title block fields are saved with the project. |
+| **CAD export** | **DXF (AutoCAD 2007)** with a real units header (mm or m) and AIA/NCS layers that carry colour, linetype (dashed, hidden, centre) and lineweight. Doors, windows and columns are **blocks**, walls are closed **LWPOLYLINE**s, doors have swing **arcs**, walls, columns and section cuts are **hatched**, and dimensions are true **DIMENSION** entities. All sheets come out in one file. **DWG** export works in the desktop app through the free ODA File Converter. **PDF** sheet set (vector, one page per sheet) and **SVG**. |
+| **Energy (OTTV)** | An envelope OTTV check using the MS 1525 formula. Exterior walls are detected automatically, and the check reports WWR and OTTV per facade orientation plus an area-weighted building OTTV with a PASS/FAIL against 50 W/m². U-values, SC, absorptivity and true north are editable. |
+| **BCF issues** | Clashes and warnings export as **BCF 2.1** (`.bcfzip`) with a 3D snapshot and camera per issue. They open in Revit, Navisworks, Solibri, BIMcollab and BlenderBIM. Components use stable IFC GlobalIds that match the IFC export. |
+| **Exchange** | **IFC4 export**: storeys, extruded solids, `IfcOpeningElement` voids filled by doors and windows, spaces and materials. Every element keeps the same GlobalId across exports. The native format is `.afad.json`. |
 | **Crash recovery** | Every change is autosaved as a draft in the browser and restored when you reopen the app. |
 | **Generator** | Builds a parametric building from bays, spans, storeys and floor height: grids, an RC frame, a brick envelope with windows and doors, partitions, rooms, floors, and a roof with a parapet. |
 | **Command palette** | `Ctrl K` opens every command plus typed model commands such as `wall 0 0 8 0 8 6`, `rect 0 0 6 4`, `column 3 3`, `beam 0 0 6 0`, `grid A 0 0 20 0`, `level L05 14.4`, `select walls` and `generate 4 3 6 5 3`. |
-| **Scripting API** | `window.afad` in the browser console exposes `store`, `plan`, `viewer`, `run(cmd)`, `exportIFC()` and `exportDXF()`. |
+| **Scripting API** | `window.afad` in the browser console exposes `store`, `plan`, `viewer`, `run(cmd)`, `exportIFC()`, `exportDXF()`, `exportBCF()`, `ottv()` and `publish()`. |
 
 ## Getting started
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # core unit tests (geometry, quantities, clash, IFC, DXF)
+npm test           # core unit tests (geometry, quantities, clash, IFC, DXF, sheets, PDF, OTTV, BCF)
 npm run build      # type-check + production build into dist/
 ```
 
@@ -46,6 +50,8 @@ This produces:
 
 - `release/AFAD-BIM-<version>-portable.exe`: a single file, no install needed. Double-click it to run.
 - `release/AFAD-BIM-<version>-win-x64.zip`: unzip it and run `AFAD BIM.exe`.
+
+**DWG export:** install the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). AFAD BIM finds it in `C:\Program Files\ODA\` automatically, or you can set `AFAD_ODA` to its path. Without it, use DXF, which AutoCAD opens directly.
 
 The build works from Linux, macOS or Windows and needs no Wine. The icon is embedded with `resedit`.
 The executables are not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
@@ -66,6 +72,7 @@ To run the desktop version locally without packaging it: `npm run app`.
 | `Ctrl Z` / `Ctrl Y` | Undo / redo | `Ctrl D` | Duplicate |
 | `Ctrl A` | Select all on level | `Del` | Delete |
 | `Ctrl S` | Save | `Ctrl K` | Command palette |
+| `Ctrl P` | Publish drawings | | |
 | `Esc` / right-click | Finish or cancel | Mouse wheel, middle-drag or right-drag | Zoom and pan |
 
 ## Project layout
@@ -81,15 +88,24 @@ src/
     quantities.ts  # quantity take-off, schedules, 5D BOQ, CSV
     clash.ts       # clash detection + model warnings
     ifc.ts         # IFC4 STEP exporter
-    dxf.ts         # DXF R12 plan exporter
+    drawing.ts     # 2D drawing model: layers, linetypes, primitives, dimensions
+    views.ts       # plan / elevation / section generation (hidden lines, hatches)
+    sheet.ts       # ISO sheets, auto scale, title block, logo, north arrow
+    dxf.ts         # DXF exporter (units, layers, blocks, hatches, dimensions)
+    pdf.ts         # vector PDF sheet set writer
+    render.ts      # sheet painter (SVG preview / PDF)
+    ottv.ts        # MS 1525 envelope OTTV
+    bcf.ts, zip.ts # BCF 2.1 issue export
     demo.ts        # parametric building generator
     storage.ts     # save/open, autosave draft
   views/
     plan.ts        # 2D canvas plan view + drawing tools
     viewer3d.ts    # Three.js 3D view
-  ui/              # ribbon, project browser, properties, schedules, palette
+  ui/              # ribbon, project browser, properties, schedules, palette, publish
   main.ts          # wiring, file menu, keyboard, command palette commands
-electron/main.cjs  # desktop (Electron) entry point
+electron/main.cjs  # desktop (Electron) entry point + DWG conversion
+electron/preload.cjs  # minimal desktop bridge (window.afadDesktop)
+scripts/gen-drawings.ts  # `npm run drawings`: demo drawing set to drawings-out/
 scripts/package-win.mjs  # Windows .exe / .zip packaging
 build/icon.ico     # app icon (from the AFAD logo)
 tests/core.test.ts
@@ -99,7 +115,8 @@ tests/core.test.ts
 
 - IFC import (e.g. via `web-ifc`), plus property sets and quantity sets in the export
 - Wall join cleanup, curtain wall mullions, stairs and roofs by footprint
-- Sheets with title blocks, dimension and tag annotations, PDF output
+- Multiple views per sheet, user-placed section lines, door/window tags
+- DXF underlay import
 - Rebar and section design checks
 - MEP elements
 - Multi-user sync

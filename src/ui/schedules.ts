@@ -1,17 +1,18 @@
 // Schedules / quantities panel with a 5D bill of quantities (cost) tab.
 
 import { polygonArea } from '../core/geometry';
+import { computeOTTV, DEFAULT_OTTV } from '../core/ottv';
 import { boq, schedule, toCSV } from '../core/quantities';
 import { safeName, download } from '../core/storage';
 import type { Store } from '../core/store';
-import type { Kind } from '../core/types';
+import type { Kind, OttvSettings } from '../core/types';
 import { debounce, fmt, h } from './dom';
 import { ICONS } from './icons';
 
-type Tab = Kind | 'boq';
+type Tab = Kind | 'boq' | 'ottv';
 const TABS: [Tab, string][] = [
   ['wall', 'Walls'], ['door', 'Doors'], ['window', 'Windows'], ['room', 'Rooms'], ['slab', 'Floors'],
-  ['column', 'Columns'], ['beam', 'Beams'], ['boq', '5D · Cost (BOQ)'],
+  ['column', 'Columns'], ['beam', 'Beams'], ['boq', '5D · Cost (BOQ)'], ['ottv', 'OTTV · MS 1525'],
 ];
 
 export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(id: string): void }): { toggle(open?: boolean): void } {
@@ -27,7 +28,7 @@ export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(i
       h('button', { class: 'btn small', onclick: exportCSV }, 'Export CSV'),
     );
     const body = h('div', { class: 'sched-body' });
-    body.append(tab === 'boq' ? boqTable() : scheduleTable(tab));
+    body.append(tab === 'boq' ? boqTable() : tab === 'ottv' ? ottvTable() : scheduleTable(tab));
     root.append(head, body);
     body.scrollTop = scroll;
   };
@@ -89,8 +90,51 @@ export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(i
     return table;
   };
 
+  const ottvTable = () => {
+    const r = computeOTTV(store.project);
+    const set = (k: keyof OttvSettings) => (e: Event) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      if (Number.isFinite(v)) store.transact((p) => (p.ottv = { ...(p.ottv ?? {}), [k]: v }));
+    };
+    const field = (k: keyof OttvSettings, label: string, step: number, title: string) =>
+      h('label', { title }, label, h('input', { type: 'number', step, value: String(r.settings[k]), onchange: set(k) }));
+    const settings = h('div', { class: 'ottv-set' },
+      field('uWall', 'Wall U', 0.1, 'Opaque wall U-value, W/m²K'),
+      field('uGlass', 'Glass U', 0.1, 'Fenestration U-value, W/m²K'),
+      field('sc', 'SC', 0.05, 'Shading coefficient (glass × external shading)'),
+      field('alpha', 'α', 0.05, 'Solar absorptivity of the wall finish'),
+      field('northDeg', 'North °', 5, 'True north, degrees clockwise from plan up'),
+      h('button', { class: 'btn small', onclick: () => store.transact((p) => (p.ottv = { ...DEFAULT_OTTV })), title: 'Reset to defaults' }, 'Reset'),
+      h('span', { class: `ottv-badge ${r.pass ? 'ok' : 'bad'}` }, r.gross ? `OTTV ${fmt(r.ottv, 1)} W/m² · ${r.pass ? 'PASS' : 'FAIL'} (≤ ${r.limit})` : 'No exterior walls found'),
+    );
+    const table = h('table', { class: 'sched' });
+    table.append(h('thead', {}, h('tr', {},
+      ...['Facade', 'Walls', 'Wall area m²', 'Glazing m²', 'WWR', 'CF', 'OTTV W/m²'].map((c, i) => h('th', { class: i ? 'r' : '' }, c)))));
+    const tbody = h('tbody');
+    for (const row of r.rows) {
+      const ids = r.facade.filter((f) => f.orientation === row.orientation).map((f) => f.wall.id);
+      tbody.append(h('tr', { class: row.ottv > r.limit ? 'warn' : '', title: 'Select these walls', onclick: () => store.select(ids) },
+        h('td', {}, row.orientation), h('td', { class: 'r' }, row.walls), h('td', { class: 'r' }, fmt(row.gross)), h('td', { class: 'r' }, fmt(row.glazing)),
+        h('td', { class: 'r' }, `${fmt(row.wwr * 100, 1)}%`), h('td', { class: 'r' }, fmt(row.cf)), h('td', { class: 'r' }, fmt(row.ottv, 1))));
+    }
+    table.append(tbody);
+    table.append(h('tfoot', {}, h('tr', {}, h('td', {}, 'Building'), h('td', { class: 'r' }, r.facade.length), h('td', { class: 'r' }, fmt(r.gross)), h('td', { class: 'r' }, fmt(r.glazing)),
+      h('td', { class: 'r' }, `${fmt(r.wwr * 100, 1)}%`), h('td', {}), h('td', { class: 'r' }, fmt(r.ottv, 1)))));
+    const note = h('div', { class: 'ottv-note' },
+      'OTTV = 15α(1−WWR)Uw + 6·WWR·Uf + 194·CF·WWR·SC, area-weighted over exterior walls (found automatically from floor slabs). ',
+      'Correction factors and the 50 W/m² limit are defaults — verify them against the MS 1525 edition required for your submission.');
+    return h('div', {}, settings, table, note);
+  };
+
   const exportCSV = () => {
     const name = safeName(store.project.name);
+    if (tab === 'ottv') {
+      const r = computeOTTV(store.project);
+      download(`${name}_OTTV.csv`, toCSV(['Facade', 'Walls', 'Wall area m2', 'Glazing m2', 'WWR', 'CF', 'OTTV W/m2'],
+        [...r.rows.map((x) => [x.orientation, x.walls, x.gross.toFixed(2), x.glazing.toFixed(2), x.wwr.toFixed(3), x.cf, x.ottv.toFixed(2)]),
+          ['Building', r.facade.length, r.gross.toFixed(2), r.glazing.toFixed(2), r.wwr.toFixed(3), '', r.ottv.toFixed(2)]]), 'text/csv');
+      return;
+    }
     if (tab === 'boq') {
       const lines = boq(store.project);
       download(`${name}_BOQ.csv`, toCSV(['Item', 'Description', 'Qty', 'Unit', 'Rate', 'Amount'], lines.map((l) => [l.code, l.description, l.qty.toFixed(3), l.unit, l.rate, l.amount.toFixed(2)])), 'text/csv');

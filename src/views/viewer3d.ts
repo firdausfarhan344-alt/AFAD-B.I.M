@@ -428,6 +428,40 @@ export class Viewer3D {
     return this.renderer.domElement.toDataURL('image/png');
   }
 
+  /**
+   * Frames the given elements from the south-west, renders, and returns a PNG
+   * plus the camera in IFC coordinates (x, y plan, z up) for BCF viewpoints.
+   */
+  capture(ids: string[]): { png: string; eye: [number, number, number]; dir: [number, number, number]; up: [number, number, number]; fov: number } | null {
+    if (!this.renderer) return null;
+    const box = new THREE.Box3();
+    for (const id of ids) for (const m of this.byId.get(id) ?? []) box.expandByObject(m);
+    if (box.isEmpty()) return null;
+    const c = box.getCenter(new THREE.Vector3());
+    const r = Math.max(box.getSize(new THREE.Vector3()).length(), 4);
+    this.controls.target.copy(c);
+    this.camera.position.copy(c).add(new THREE.Vector3(-0.6, 0.55, 0.6).setLength(r * 2.2));
+    this.controls.update();
+    this.render();
+    const png = this.renderer.domElement.toDataURL('image/png');
+    const ifc = (v: THREE.Vector3): [number, number, number] => [v.x, -v.z, v.y];
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    return { png, eye: ifc(this.camera.position), dir: ifc(dir), up: ifc(up), fov: this.camera.fov };
+  }
+
+  /** Saves and restores the camera around a batch of captures. */
+  saveCamera(): () => void {
+    const pos = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    return () => {
+      this.camera.position.copy(pos);
+      this.controls.target.copy(target);
+      this.controls.update();
+      this.requestRender();
+    };
+  }
+
   // ---------- picking ----------
 
   private installPicking(): void {

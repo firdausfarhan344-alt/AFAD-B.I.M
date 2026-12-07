@@ -15,6 +15,49 @@ export function ifcGuid(rand: () => number = Math.random): string {
   return s;
 }
 
+/** 128-bit hash of a string (cyrb128), used for stable ids. */
+function hash128(str: string): number[] {
+  let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
+  for (let i = 0; i < str.length; i++) {
+    const k = str.charCodeAt(i);
+    h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+    h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+    h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+    h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+  }
+  h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
+  h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+  h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
+  h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+  h1 ^= h2 ^ h3 ^ h4;
+  h2 ^= h1;
+  h3 ^= h1;
+  h4 ^= h1;
+  return [h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0];
+}
+
+/** Standard 36-char UUID derived from a seed (stable across exports). */
+export function uuidFor(seed: string): string {
+  const hex = hash128(seed).map((n) => n.toString(16).padStart(8, '0')).join('').split('');
+  hex[12] = '4';
+  hex[16] = '89ab'[parseInt(hex[16], 16) & 3];
+  const h = hex.join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** IFC GlobalId for a UUID (128 bits → 22 base-64 chars). */
+export function compressGuid(uuid: string): string {
+  const hex = uuid.replace(/-/g, '');
+  let bits = '';
+  for (const c of hex) bits += parseInt(c, 16).toString(2).padStart(4, '0');
+  let s = B64[parseInt(bits.slice(0, 2), 2)];
+  for (let i = 2; i < 128; i += 6) s += B64[parseInt(bits.slice(i, i + 6), 2)];
+  return s;
+}
+
+/** Stable IFC GlobalId for a model element, so IFC, BCF and re-exports agree. */
+export const ifcGuidFor = (id: string): string => compressGuid(uuidFor(`afad-element:${id}`));
+
 const num = (n: number): string => {
   const s = String(Number(n.toFixed(6)));
   return s.includes('.') || s.includes('e') ? s : `${s}.`;
@@ -129,7 +172,7 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
           const dx = (el.b.x - el.a.x) / L;
           const dy = (el.b.y - el.a.y) / L;
           const ep = placement(pl, axis(el.a.x, el.a.y, el.baseOffset, dx, dy));
-          const ref = w.add(`IFCWALL('${guid()}',${oh},${str(el.mark || 'Wall')},$,${typeName(el)},${ep},${shape(extrudedRect(L / 2, 0, L, el.thickness, 0, el.height))},${tag(el)},.STANDARD.)`);
+          const ref = w.add(`IFCWALL('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Wall')},$,${typeName(el)},${ep},${shape(extrudedRect(L / 2, 0, L, el.thickness, 0, el.height))},${tag(el)},.STANDARD.)`);
           contained.push(ref);
           wallRefs.set(el.id, { ref, pl: ep });
           useMaterial(el.material, ref);
@@ -139,7 +182,7 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
           const r = (el.rotation * Math.PI) / 180;
           const ep = placement(pl, axis(el.pos.x, el.pos.y, 0, Math.cos(r), Math.sin(r)));
           const solid = el.shape === 'round' ? extrudedCircle(el.width / 2, el.height) : extrudedRect(0, 0, el.width, el.depth, 0, el.height);
-          const ref = w.add(`IFCCOLUMN('${guid()}',${oh},${str(el.mark || 'Column')},$,${typeName(el)},${ep},${shape(solid)},${tag(el)},.COLUMN.)`);
+          const ref = w.add(`IFCCOLUMN('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Column')},$,${typeName(el)},${ep},${shape(solid)},${tag(el)},.COLUMN.)`);
           contained.push(ref);
           useMaterial(el.material, ref);
           break;
@@ -150,7 +193,7 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
           const dx = (el.b.x - el.a.x) / L;
           const dy = (el.b.y - el.a.y) / L;
           const ep = placement(pl, axis(el.a.x, el.a.y, el.topOffset - el.depth, dx, dy));
-          const ref = w.add(`IFCBEAM('${guid()}',${oh},${str(el.mark || 'Beam')},$,${typeName(el)},${ep},${shape(extrudedRect(L / 2, 0, L, el.width, 0, el.depth))},${tag(el)},.BEAM.)`);
+          const ref = w.add(`IFCBEAM('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Beam')},$,${typeName(el)},${ep},${shape(extrudedRect(L / 2, 0, L, el.width, 0, el.depth))},${tag(el)},.BEAM.)`);
           contained.push(ref);
           useMaterial(el.material, ref);
           break;
@@ -158,7 +201,7 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
         case 'slab': {
           if (el.points.length < 3) break;
           const ep = placement(pl, axis(0, 0, 0));
-          const ref = w.add(`IFCSLAB('${guid()}',${oh},${str(el.mark || 'Floor')},$,${typeName(el)},${ep},${shape(extrudedPoly(el.points, el.offset - el.thickness, el.thickness))},${tag(el)},.FLOOR.)`);
+          const ref = w.add(`IFCSLAB('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Floor')},$,${typeName(el)},${ep},${shape(extrudedPoly(el.points, el.offset - el.thickness, el.thickness))},${tag(el)},.FLOOR.)`);
           contained.push(ref);
           useMaterial(el.material, ref);
           break;
@@ -166,7 +209,7 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
         case 'room': {
           if (el.points.length < 3) break;
           const ep = placement(pl, axis(0, 0, 0));
-          const ref = w.add(`IFCSPACE('${guid()}',${oh},${str(el.number || el.name)},$,$,${ep},${shape(extrudedPoly(el.points, 0, lvl.height || 3))},${str(el.name)},.ELEMENT.,.INTERNAL.,$)`);
+          const ref = w.add(`IFCSPACE('${ifcGuidFor(el.id)}',${oh},${str(el.number || el.name)},$,$,${ep},${shape(extrudedPoly(el.points, 0, lvl.height || 3))},${str(el.name)},.ELEMENT.,.INTERNAL.,$)`);
           spaces.push(ref);
           break;
         }
@@ -190,8 +233,8 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
       const fillShape = shape(extrudedRect(width / 2, 0, width, el.kind === 'door' ? 0.05 : 0.08, 0, el.height));
       const fill =
         el.kind === 'door'
-          ? w.add(`IFCDOOR('${guid()}',${oh},${str(el.mark || 'Door')},$,${typeName(el)},${fillPl},${fillShape},${tag(el)},${num(el.height)},${num(el.width)},.DOOR.,$,$)`)
-          : w.add(`IFCWINDOW('${guid()}',${oh},${str(el.mark || 'Window')},$,${typeName(el)},${fillPl},${fillShape},${tag(el)},${num(el.height)},${num(el.width)},.WINDOW.,$,$)`);
+          ? w.add(`IFCDOOR('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Door')},$,${typeName(el)},${fillPl},${fillShape},${tag(el)},${num(el.height)},${num(el.width)},.DOOR.,$,$)`)
+          : w.add(`IFCWINDOW('${ifcGuidFor(el.id)}',${oh},${str(el.mark || 'Window')},$,${typeName(el)},${fillPl},${fillShape},${tag(el)},${num(el.height)},${num(el.width)},.WINDOW.,$,$)`);
       w.add(`IFCRELFILLSELEMENT('${guid()}',${oh},$,$,${opening},${fill})`);
       contained.push(fill);
     }

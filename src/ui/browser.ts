@@ -10,6 +10,8 @@ import { ICONS } from './icons';
 
 export interface BrowserHooks {
   focus(id: string): void;
+  /** Exports the given issues as a BCF 2.1 file (with 3D snapshots when available). */
+  exportBCF(issues: Issue[]): void;
   setMode(mode: 'plan' | 'split' | '3d'): void;
 }
 
@@ -182,7 +184,8 @@ export function mountBrowser(root: HTMLElement, store: Store, hooks: BrowserHook
     const head = h('div', { class: 'section' },
       h('h3', {}, 'Model checks', h('button', { class: 'btn small', onclick: () => { issues = runChecks(store.project); render(); toast('Checks re-run'); } }, 'Re-run')),
       issues.length
-        ? h('div', { class: 'row-btns' }, h('span', { class: 'sev clash' }, `${clashes.length} clashes`), h('span', { class: 'sev warning' }, `${warns.length} warnings`))
+        ? h('div', { class: 'row-btns' }, h('span', { class: 'sev clash' }, `${clashes.length} clashes`), h('span', { class: 'sev warning' }, `${warns.length} warnings`),
+          h('button', { class: 'btn small', style: { marginLeft: 'auto' }, title: 'BCF 2.1 issues with 3D snapshots, for Revit, Navisworks, Solibri, BIMcollab…', onclick: () => hooks.exportBCF(issues) }, 'Export BCF'))
         : h('div', { class: 'ok-banner' }, '✓ No clashes or warnings found'),
       h('p', { style: { color: 'var(--muted)', fontSize: '12px', margin: '8px 0 0' } },
         'Hard clashes between walls, columns and beams (joins and beam-to-column connections are ignored), plus model warnings. Checks run automatically as you edit.'),

@@ -3,7 +3,10 @@ import { makeBeam, makeColumn, makeGrid, makeRoom, makeWall } from './core/creat
 import { emptyProject, generateBuilding } from './core/demo';
 import { exportDXF } from './core/dxf';
 import { KIND_LABEL } from './core/families';
+import { computeOTTV } from './core/ottv';
 import { add, clampOpeningT, elementCenter, polygonCentroid, sub, wallLength } from './core/geometry';
+import { exportBCF, type BcfViewpoint } from './core/bcf';
+import { runChecks } from './core/clash';
 import { exportIFC } from './core/ifc';
 import { autosave, download, loadAutosave, parseProject, pickFile, safeName, serialize } from './core/storage';
 import { Store, uid } from './core/store';
@@ -195,6 +198,21 @@ const file = {
   publish() {
     openPublish(store);
   },
+  exportBCF(issues = runChecks(store.project)) {
+    if (!issues.length) return toast('No issues to export — the model is clean');
+    const viewpoints = new Map<string, BcfViewpoint>();
+    const restore = viewer.saveCamera();
+    const selection = [...store.selection];
+    for (const i of issues.slice(0, 200)) {
+      store.select(i.ids);
+      const cap = viewer.capture(i.ids);
+      if (cap) viewpoints.set(i.id, { camera: { eye: cap.eye, dir: cap.dir, up: cap.up, fov: cap.fov }, snapshot: dataUrlBytes(cap.png) });
+    }
+    store.select(selection);
+    restore();
+    download(`${safeName(store.project.name)}_issues.bcfzip`, exportBCF(store.project, issues, { author: store.project.meta?.drawnBy, viewpoints }), 'application/octet-stream');
+    toast(`Exported ${issues.length} issues to BCF 2.1${viewpoints.size ? ' with snapshots' : ''}`);
+  },
   exportDXF() {
     const lvl = store.activeLevel;
     download(`${safeName(store.project.name)}_${safeName(lvl.name)}.dxf`, exportDXF(store.project, lvl.id), 'application/dxf');
@@ -222,6 +240,13 @@ const file = {
     generate(v as Record<string, number> & { name: string });
   },
 };
+
+function dataUrlBytes(url: string): Uint8Array {
+  const bin = atob(url.slice(url.indexOf(',') + 1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 
 function generate(v: { name?: string; baysX?: number; baysY?: number; spanX?: number; spanY?: number; storeys?: number; floorHeight?: number }) {
   const clamp = (n: number | undefined, lo: number, hi: number, d: number) => (Number.isFinite(n) ? Math.max(lo, Math.min(hi, n as number)) : d);
@@ -267,7 +292,7 @@ $('themeBtn').addEventListener('click', () => {
 // ---------- panels ----------
 
 mountRibbon($('ribbon'), store, plan, actions);
-const browser = mountBrowser($('browser'), store, { focus, setMode });
+const browser = mountBrowser($('browser'), store, { focus, setMode, exportBCF: (issues) => file.exportBCF(issues) });
 mountProperties($('props'), store);
 const schedules = mountSchedules($('schedulePanel'), store, { focus });
 schedules.toggle(false);
@@ -418,6 +443,7 @@ const commands = (): Command[] => [
   { id: 'open', title: 'Open project…', group: 'File', run: file.open },
   { id: 'save', title: 'Save project', group: 'File', keys: 'Ctrl S', run: file.save },
   { id: 'ifc', title: 'Export IFC4', group: 'File', run: file.exportIFC },
+  { id: 'bcf', title: 'Export clashes & issues as BCF 2.1', group: 'Coordinate', run: () => file.exportBCF() },
   { id: 'publish', title: 'Publish drawings (PDF / DXF / DWG sheets)', group: 'File', run: file.publish },
   { id: 'dxf', title: 'Export current floor plan DXF', group: 'File', run: file.exportDXF },
   { id: 'png', title: 'Save 3D screenshot (PNG)', group: 'File', icon: ICONS.camera, run: file.screenshot },
@@ -618,6 +644,9 @@ window.afad = {
   viewer,
   exportIFC: () => exportIFC(store.project),
   exportDXF: (levelId = store.activeLevelId) => exportDXF(store.project, levelId),
+  exportBCF: () => file.exportBCF(),
+  ottv: () => computeOTTV(store.project),
+  publish: () => file.publish(),
   elementCenter: (id: string) => {
     const el = store.get(id);
     return el ? elementCenter(el, store.project) : null;

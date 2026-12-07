@@ -1007,3 +1007,45 @@ table.sched input {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* ---------- OTTV ---------- */
+.ottv-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.ottv-set label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.ottv-set input {
+  width: 64px;
+}
+.ottv-badge {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.ottv-badge.ok {
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--ok);
+}
+.ottv-badge.bad {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+  color: var(--danger);
+}
+table.sched tr.warn td {
+  color: var(--warn);
+}
+.ottv-note {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 11px;
+}

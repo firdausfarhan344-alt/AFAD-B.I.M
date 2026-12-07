@@ -4,12 +4,15 @@ import { makeColumn, makeOpening, makeWall } from '../src/core/create';
 import { emptyProject, generateBuilding } from '../src/core/demo';
 import { fmtLevel, primsBox } from '../src/core/drawing';
 import { defaultTitleInfo, exportDXF } from '../src/core/dxf';
+import { computeOTTV, DEFAULT_OTTV, orientationOf, ottvFor } from '../src/core/ottv';
 import { sheetsToPDF } from '../src/core/pdf';
 import { sheetToSVG } from '../src/core/render';
 import { layoutSheet, sheetPaperPrims } from '../src/core/sheet';
 import { availableViews, defaultSections, sectionDrawing } from '../src/core/views';
 import { convexOverlap, polygonArea, rectCorners, wallPieces } from '../src/core/geometry';
-import { exportIFC, ifcGuid } from '../src/core/ifc';
+import { compressGuid, exportIFC, ifcGuid, ifcGuidFor } from '../src/core/ifc';
+import { exportBCF } from '../src/core/bcf';
+import { crc32 } from '../src/core/zip';
 import { boq, quantities, schedule } from '../src/core/quantities';
 
 describe('geometry', () => {
@@ -139,5 +142,55 @@ describe('drawings', () => {
 
   it('formats levels with an ASCII sign', () => {
     expect(fmtLevel(-1.5)).toBe('-1.500');
+  });
+});
+
+describe('OTTV (MS 1525)', () => {
+  it('finds the exterior walls of the demo building on four facades', () => {
+    const p = generateBuilding();
+    const r = computeOTTV(p);
+    expect(r.rows.map((x) => x.orientation).sort()).toEqual(['E', 'N', 'S', 'W']);
+    const interior = p.elements.filter((e) => e.kind === 'wall').length - r.facade.length;
+    expect(interior).toBeGreaterThan(0);
+    expect(r.wwr).toBeGreaterThan(0);
+    expect(r.wwr).toBeLessThan(1);
+  });
+
+  it('applies the formula and north rotation', () => {
+    const s = { ...DEFAULT_OTTV };
+    expect(ottvFor(0.4, 1.23, s)).toBeCloseTo(15 * 0.6 * 0.6 * 2 + 6 * 0.4 * 5.7 + 194 * 1.23 * 0.4 * 0.8);
+    expect(orientationOf({ x: 0, y: 1 }, 0)).toBe('N');
+    expect(orientationOf({ x: 1, y: 0 }, 0)).toBe('E');
+    expect(orientationOf({ x: 0, y: 1 }, 90)).toBe('W');
+  });
+});
+
+describe('BCF 2.1', () => {
+  it('derives stable IFC GlobalIds shared by IFC and BCF', () => {
+    expect(ifcGuidFor('w1')).toBe(ifcGuidFor('w1'));
+    expect(ifcGuidFor('w1')).not.toBe(ifcGuidFor('w2'));
+    expect(ifcGuidFor('w1')).toMatch(/^[0-3][0-9A-Za-z_$]{21}$/);
+    expect(compressGuid('00000000-0000-0000-0000-000000000000')).toBe('0000000000000000000000');
+    const p = generateBuilding({ storeys: 1 });
+    const wall = p.elements.find((e) => e.kind === 'wall')!;
+    expect(exportIFC(p)).toContain(`IFCWALL('${ifcGuidFor(wall.id)}'`);
+  });
+
+  it('packs clash topics into a valid zip', () => {
+    const p = emptyProject();
+    const l = p.levels[0];
+    p.elements.push(makeWall(l, 'wall-brick-230', { x: -3, y: 0 }, { x: 3, y: 0 }), makeColumn(l, 'col-rc-400', { x: 0, y: 0 }));
+    const issues = runChecks(p).filter((i) => i.severity === 'clash');
+    expect(issues.length).toBeGreaterThan(0);
+    const bytes = exportBCF(p, issues, { date: new Date('2026-01-02T03:04:05Z') });
+    const text = new TextDecoder().decode(bytes);
+    expect(text).toContain('bcf.version');
+    expect(text).toContain('<Topic Guid=');
+    expect(text).toContain(`IfcGuid="${ifcGuidFor(issues[0].ids[0])}"`);
+    const view = new DataView(bytes.buffer, bytes.byteOffset);
+    expect(view.getUint32(0, true)).toBe(0x04034b50);
+    expect(view.getUint32(bytes.length - 22, true)).toBe(0x06054b50);
+    expect(view.getUint16(bytes.length - 12, true)).toBe(2 + issues.length * 2);
+    expect(crc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
   });
 });
