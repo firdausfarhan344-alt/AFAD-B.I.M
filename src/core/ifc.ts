@@ -149,6 +149,15 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
     matUse.set(id, [...(matUse.get(id) ?? []), ref]);
   };
 
+  // MEP systems (IfcDistributionSystem groups)
+  const systemMembers = new Map<string, string[]>();
+  const SYSTEM_TYPE: Record<string, string> = {
+    'Supply Air': 'VENTILATION', 'Return Air': 'VENTILATION', 'Exhaust Air': 'EXHAUST', 'Domestic Cold Water': 'DOMESTICCOLDWATER',
+    'Domestic Hot Water': 'DOMESTICHOTWATER', Sanitary: 'SEWAGE', 'Fire Protection': 'FIREPROTECTION', 'Chilled Water': 'CHILLEDWATER',
+  };
+  const xUp = dir3(0, 0, 1);
+  const runAxis = w.add(`IFCAXIS2PLACEMENT3D(${origin},${xDir},${xUp})`);
+
   const storeys: string[] = [];
   const levels = [...project.levels].sort((a, b) => a.elevation - b.elevation);
   const wallRefs = new Map<string, { ref: string; pl: string }>();
@@ -198,6 +207,24 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
           useMaterial(el.material, ref);
           break;
         }
+        case 'mep': {
+          const L = wallLength(el);
+          if (L < 1e-6) break;
+          const dx = (el.b.x - el.a.x) / L;
+          const dy = (el.b.y - el.a.y) / L;
+          const ep = placement(pl, axis(el.a.x, el.a.y, el.offset, dx, dy));
+          const p2 = w.add(`IFCAXIS2PLACEMENT2D(${pt2(0, 0)},$)`);
+          const prof = el.shape === 'round'
+            ? w.add(`IFCCIRCLEPROFILEDEF(.AREA.,$,${p2},${num(el.width / 2)})`)
+            : w.add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${p2},${num(el.height)},${num(el.width)})`);
+          // extruded along the run (local X of the element)
+          const solid = w.add(`IFCEXTRUDEDAREASOLID(${prof},${runAxis},${zUp},${num(L)})`);
+          const entity = el.service === 'duct' ? 'IFCDUCTSEGMENT' : 'IFCPIPESEGMENT';
+          const ref = w.add(`${entity}('${ifcGuidFor(el.id)}',${oh},${str(el.mark || (el.service === 'duct' ? 'Duct' : 'Pipe'))},${str(el.system)},${typeName(el)},${ep},${shape(solid)},${tag(el)},.RIGIDSEGMENT.)`);
+          contained.push(ref);
+          systemMembers.set(el.system, [...(systemMembers.get(el.system) ?? []), ref]);
+          break;
+        }
         case 'slab': {
           if (el.points.length < 3) break;
           const ep = placement(pl, axis(0, 0, 0));
@@ -244,6 +271,10 @@ export function exportIFC(project: Project, opts: { timestamp?: Date; rand?: () 
   }
   if (storeys.length) w.add(`IFCRELAGGREGATES('${guid()}',${oh},$,$,${building},(${storeys.join(',')}))`);
 
+  for (const [name, refs] of systemMembers) {
+    const sys = w.add(`IFCDISTRIBUTIONSYSTEM('${compressGuid(uuidFor(`afad-system:${name}`))}',${oh},${str(name)},$,$,${str(name)},.${SYSTEM_TYPE[name] ?? 'USERDEFINED'}.)`);
+    w.add(`IFCRELASSIGNSTOGROUP('${guid()}',${oh},$,$,(${refs.join(',')}),$,${sys})`);
+  }
   for (const [id, refs] of matUse) {
     w.add(`IFCRELASSOCIATESMATERIAL('${guid()}',${oh},$,$,(${refs.join(',')}),${matRefs.get(id)})`);
   }

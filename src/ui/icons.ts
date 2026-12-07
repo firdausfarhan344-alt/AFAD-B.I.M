@@ -13,6 +13,7 @@ export const ICONS: Record<string, string> = {
   slab: svg('<path d="M2 15l10-5 10 5-10 5z" fill="currentColor" fill-opacity=".25"/><path d="M2 15v2l10 5 10-5v-2"/>'),
   column: svg('<rect x="8" y="3" width="8" height="18" fill="currentColor" fill-opacity=".25"/><path d="M6 3h12M6 21h12"/>'),
   beam: svg('<path d="M2 9h20v6H2z" fill="currentColor" fill-opacity=".25"/><path d="M2 7h20M2 17h20"/>'),
+  mep: svg('<path d="M3 9h10a4 4 0 0 1 4 4v8M3 15h10M7 21v-6" /><circle cx="17" cy="5" r="2"/>'),
   section: svg('<path d="M4 12h16" stroke-dasharray="5 2 1 2"/><circle cx="4" cy="12" r="2.5"/><circle cx="20" cy="12" r="2.5"/><path d="M2 8l2-3 2 3M18 8l2-3 2 3" fill="currentColor"/>'),
   cad: svg('<path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><path d="M7 17l3-6 3 4 2-2 2 4" />'),
   publish: svg('<rect x="3" y="4" width="18" height="14" rx="1"/><path d="M13 14h6v4h-6zM6 7h8M6 10h5"/><path d="M8 21h8"/>'),

@@ -13,7 +13,7 @@ import { ICONS } from './icons';
 type Tab = Kind | 'boq' | 'ottv';
 const TABS: [Tab, string][] = [
   ['wall', 'Walls'], ['door', 'Doors'], ['window', 'Windows'], ['room', 'Rooms'], ['slab', 'Floors'],
-  ['column', 'Columns'], ['beam', 'Beams'], ['boq', '5D · Cost (BOQ)'], ['ottv', 'OTTV · MS 1525'],
+  ['column', 'Columns'], ['beam', 'Beams'], ['mep', 'Duct/Pipe'], ['boq', '5D · Cost (BOQ)'], ['ottv', 'OTTV · MS 1525'],
 ];
 
 export function exportXLSX(store: Store): void {

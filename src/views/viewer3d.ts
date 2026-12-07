@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { systemColor } from '../core/families';
 import { levelElevation, openingsOf, wallLength, wallPieces } from '../core/geometry';
 import type { Store } from '../core/store';
 import type { Element, Project, Wall } from '../core/types';
@@ -123,6 +124,29 @@ export class Viewer3D {
     return m;
   }
 
+  private colorMat(color: string, metalness = 0): THREE.MeshStandardMaterial {
+    const key = `color:${color}:${metalness}`;
+    let m = this.mats.get(key);
+    if (!m) {
+      m = this.material({ color: new THREE.Color(color), roughness: 0.5, metalness });
+      m.userData.baseOpacity = 1;
+      m.userData.baseTransparent = false;
+      this.mats.set(key, m);
+    }
+    return m;
+  }
+
+  /** 4D playback: element id → 'done' | 'active'; elements not in the map are hidden. null shows everything. */
+  phase: Map<string, 'done' | 'active'> | null = null;
+  private activeMat: THREE.MeshStandardMaterial | null = null;
+
+  setPhase(phase: Map<string, 'done' | 'active'> | null): void {
+    this.phase = phase;
+    this.applySelection();
+    this.applyVisibility();
+    this.requestRender();
+  }
+
   // ---------- scene construction ----------
 
   requestRebuild(): void {
@@ -225,6 +249,18 @@ export class Viewer3D {
         g.add(m);
         return g;
       }
+      case 'mep': {
+        const L = wallLength(el);
+        if (L < 1e-4) return null;
+        const g = new THREE.Group();
+        g.position.copy(T(el.a.x, el.a.y, elev + el.offset));
+        g.rotation.y = Math.atan2(el.b.y - el.a.y, el.b.x - el.a.x);
+        const geo = el.shape === 'round' ? new THREE.CylinderGeometry(el.width / 2, el.width / 2, L, 20).rotateZ(Math.PI / 2) : new THREE.BoxGeometry(L, el.height, el.width);
+        const m = new THREE.Mesh(geo, this.colorMat(systemColor(el.system), el.service === 'duct' ? 0.35 : 0.5));
+        m.position.set(L / 2, 0, 0);
+        g.add(m);
+        return g;
+      }
       case 'slab': {
         if (el.points.length < 3) return null;
         const shape = new THREE.Shape(el.points.map((p) => new THREE.Vector2(p.x, p.y)));
@@ -319,9 +355,11 @@ export class Viewer3D {
   // ---------- display state ----------
 
   applySelection(): void {
+    this.activeMat ??= this.material({ color: new THREE.Color('#f39c12'), roughness: 0.6, emissive: new THREE.Color('#6b3d00') });
     for (const [id, meshes] of this.byId) {
       const on = this.store.selection.has(id);
-      for (const m of meshes) m.material = on ? this.selMat : m.userData.base;
+      const active = this.phase?.get(id) === 'active';
+      for (const m of meshes) m.material = on ? this.selMat : active ? this.activeMat : m.userData.base;
     }
   }
 
@@ -330,6 +368,7 @@ export class Viewer3D {
     for (const child of this.model.children) {
       child.visible = !this.opts.upToActive || child.userData.elev <= limit + 1e-6;
     }
+    for (const [id, meshes] of this.byId) for (const m of meshes) m.visible = !this.phase || this.phase.has(id);
     for (const m of this.mats.values()) {
       m.transparent = this.opts.xray || m.userData.baseTransparent;
       m.opacity = this.opts.xray ? Math.min(0.22, m.userData.baseOpacity) : m.userData.baseOpacity;

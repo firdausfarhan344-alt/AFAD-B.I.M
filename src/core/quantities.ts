@@ -45,6 +45,11 @@ export function quantities(el: Element, project: Project): Quantities {
       return { area: el.width * el.height };
     case 'grid':
       return { length: wallLength(el) };
+    case 'mep': {
+      const L = wallLength(el);
+      const perim = el.shape === 'round' ? Math.PI * el.width : 2 * (el.width + el.height);
+      return { length: L, area: L * perim };
+    }
   }
 }
 
@@ -112,6 +117,9 @@ export function schedule(project: Project, kind: Kind): Schedule {
       case 'grid':
         Object.assign(cells, { label: el.label, length: f2(q.length) });
         break;
+      case 'mep':
+        Object.assign(cells, { system: el.system, size: el.shape === 'round' ? `Ø${Math.round(el.width * 1000)}` : `${Math.round(el.width * 1000)}x${Math.round(el.height * 1000)}`, offset: f2(el.offset), length: f2(q.length), area: el.service === 'duct' ? f2(q.area) : '' });
+        break;
     }
     for (const [k, val] of Object.entries(cells)) {
       if (typeof val === 'number' && ['length', 'area', 'volume', 'weight'].includes(k)) totals[k] = (totals[k] ?? 0) + val;
@@ -129,6 +137,7 @@ export function schedule(project: Project, kind: Kind): Schedule {
     window: [{ key: 'width', label: 'Width (m)', align: R }, { key: 'height', label: 'Height (m)', align: R }, { key: 'sill', label: 'Sill (m)', align: R }, { key: 'host', label: 'Host wall' }],
     room: [{ key: 'number', label: 'Number' }, { key: 'name', label: 'Name' }, { key: 'area', label: 'Area (m²)', align: R }, { key: 'perimeter', label: 'Perimeter (m)', align: R }],
     grid: [{ key: 'label', label: 'Label' }, { key: 'length', label: 'Length (m)', align: R }],
+    mep: [{ key: 'system', label: 'System' }, { key: 'size', label: 'Size (mm)' }, { key: 'offset', label: 'Offset (m)', align: R }, { key: 'length', label: 'Length (m)', align: R }, { key: 'area', label: 'Duct surface (m²)', align: R }],
   };
   cols = kind === 'room' || kind === 'grid' ? [base[2], ...extra[kind]] : [...base, ...extra[kind]];
   return { title: `${KIND_LABEL[kind]} Schedule`, columns: cols, rows, totals };
@@ -150,8 +159,13 @@ export interface BoqLine {
 export function boq(project: Project): BoqLine[] {
   const byMat = new Map<string, number>();
   const byFamily = new Map<string, number>();
+  const byRun = new Map<string, number>();
   for (const el of project.elements) {
     const q = quantities(el, project);
+    if (el.kind === 'mep') {
+      byRun.set(el.familyId, (byRun.get(el.familyId) ?? 0) + (q.length ?? 0));
+      continue;
+    }
     if (el.kind === 'door' || el.kind === 'window') {
       byFamily.set(el.familyId, (byFamily.get(el.familyId) ?? 0) + 1);
       continue;
@@ -177,6 +191,12 @@ export function boq(project: Project): BoqLine[] {
     const fam = familyById(id);
     const rate = project.familyRates[id] ?? fam?.cost ?? 0;
     lines.push({ code: `B.${n++}`, description: `${fam?.category ?? 'Item'}: ${fam?.name ?? id}`, unit: 'nr', qty, rate, amount: qty * rate, rateKey: { kind: 'family', id } });
+  }
+  n = 1;
+  for (const [id, qty] of byRun) {
+    const fam = familyById(id);
+    const rate = project.familyRates[id] ?? fam?.cost ?? 0;
+    lines.push({ code: `C.${n++}`, description: `MEP ${fam?.category ?? ''}: ${fam?.name.replace(/^[^:]*:\s*/, '') ?? id}`, unit: 'm', qty, rate, amount: qty * rate, rateKey: { kind: 'family', id } });
   }
   return lines;
 }

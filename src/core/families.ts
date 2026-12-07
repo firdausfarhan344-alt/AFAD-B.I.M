@@ -10,7 +10,7 @@ export interface Family {
   category: string;
   name: string;
   params: Record<string, number | string | boolean>;
-  /** Unit cost for counted elements (doors/windows). */
+  /** Unit cost: per item for doors/windows, per metre for ducts/pipes. */
   cost?: number;
 }
 
@@ -35,6 +35,12 @@ const beam = (id: string, name: string, width: number, depth: number, material: 
 });
 const slab = (id: string, name: string, thickness: number, material = 'concrete'): Family => ({
   id, kind: 'slab', discipline: 'Structure', category: 'Floors', name, params: { thickness, material },
+});
+const duct = (id: string, name: string, width: number, height: number, system: string, shape = 'rect'): Family => ({
+  id, kind: 'mep', discipline: 'MEP', category: 'Ducts', name, params: { service: 'duct', shape, width, height, system, offset: 2.75 }, cost: Math.round(2 * (width + height) * 260),
+});
+const pipe = (id: string, name: string, dia: number, system: string, offset = 2.9): Family => ({
+  id, kind: 'mep', discipline: 'MEP', category: 'Pipes', name, params: { service: 'pipe', shape: 'round', width: dia, height: dia, system, offset }, cost: Math.round(35 + dia * 900),
 });
 const door = (id: string, name: string, width: number, height: number, cost: number): Family => ({
   id, kind: 'door', discipline: 'Architecture', category: 'Doors', name, params: { width, height, sill: 0 }, cost,
@@ -78,6 +84,15 @@ export const FAMILIES: Family[] = [
   win('win-fixed-2400', 'Fixed Glazed 2400x1500', 2.4, 1.5, 0.6, 1400),
   win('win-louvre-600', 'Louvre 600x600', 0.6, 0.6, 1.8, 250),
 
+  duct('duct-sa-600x400', 'Duct: Supply Air 600x400', 0.6, 0.4, 'Supply Air'),
+  duct('duct-ra-500x300', 'Duct: Return Air 500x300', 0.5, 0.3, 'Return Air'),
+  duct('duct-sa-round-315', 'Duct: Supply Air Ø315', 0.315, 0.315, 'Supply Air', 'round'),
+  pipe('pipe-cw-50', 'Pipe: Cold Water Ø50', 0.05, 'Domestic Cold Water'),
+  pipe('pipe-hw-40', 'Pipe: Hot Water Ø40', 0.04, 'Domestic Hot Water'),
+  pipe('pipe-san-100', 'Pipe: Sanitary Ø100', 0.1, 'Sanitary', 2.7),
+  pipe('pipe-fp-150', 'Pipe: Fire Sprinkler Main Ø150', 0.15, 'Fire Protection', 3.2),
+  pipe('pipe-chw-200', 'Pipe: Chilled Water Ø200', 0.2, 'Chilled Water', 3.1),
+
   { id: 'room-default', kind: 'room', discipline: 'Architecture', category: 'Rooms', name: 'Room', params: {} },
   { id: 'grid-default', kind: 'grid', discipline: 'Annotation', category: 'Grids', name: 'Grid: 6.5mm Bubble', params: {} },
 ];
@@ -100,6 +115,7 @@ export function defaultFamily(kind: Kind): Family {
     slab: 'slab-rc-150',
     door: 'door-single-900',
     window: 'win-casement-1200',
+    mep: 'duct-sa-600x400',
   };
   return byId.get(preferred[kind] ?? '') ?? familiesOf(kind)[0];
 }
@@ -113,4 +129,18 @@ export const KIND_LABEL: Record<Kind, string> = {
   window: 'Window',
   room: 'Room',
   grid: 'Grid',
+  mep: 'Duct/Pipe',
 };
+
+/** Display colours of MEP systems (plan and 3D). */
+export const SYSTEM_COLORS: Record<string, string> = {
+  'Supply Air': '#3d8fd6',
+  'Return Air': '#b05fd0',
+  'Exhaust Air': '#8a6d3b',
+  'Domestic Cold Water': '#1fa3a3',
+  'Domestic Hot Water': '#e0533d',
+  Sanitary: '#7b5b3a',
+  'Fire Protection': '#d6262a',
+  'Chilled Water': '#2b6fd8',
+};
+export const systemColor = (s: string): string => SYSTEM_COLORS[s] ?? '#4fa06a';

@@ -2,8 +2,8 @@
 // interactive authoring tools (walls, columns, beams, floors, rooms, grids,
 // doors, windows, measure, select/move/grip-edit).
 
-import { makeBeam, makeColumn, makeGrid, makeOpening, makeRoom, makeSlab, makeWall, nextGridLabel } from '../core/create';
-import { familyById } from '../core/families';
+import { makeBeam, makeColumn, makeGrid, makeMep, makeOpening, makeRoom, makeSlab, makeWall, nextGridLabel } from '../core/create';
+import { familyById, systemColor } from '../core/families';
 import {
   add, bboxOf, clampOpeningT, dist, footprint, hitTest, lineIntersection, norm, openingInterval,
   openingsOf, perp, polygonArea, polygonCentroid, round, scale, segmentDistance, snapPoints, sub, translateElement,
@@ -79,7 +79,7 @@ export class PlanView {
     store.on('model', () => this.requestRender());
     store.on('selection', () => this.requestRender());
     store.on('view', () => {
-      if (!['wall', 'beam', 'grid', 'slab', 'room'].includes(this.store.tool)) this.draft = [];
+      if (!['wall', 'beam', 'mep', 'grid', 'slab', 'room', 'section'].includes(this.store.tool)) this.draft = [];
       if (this.store.tool !== 'measure') this.measure = [];
       this.status();
       this.requestRender();
@@ -171,7 +171,7 @@ export class PlanView {
 
   /** Keyboard input for typed lengths while drawing (e.g. "4.5" Enter). */
   handleKey(e: KeyboardEvent): boolean {
-    const drawing = this.draft.length > 0 && ['wall', 'beam', 'grid', 'slab', 'room'].includes(this.store.tool);
+    const drawing = this.draft.length > 0 && ['wall', 'beam', 'mep', 'grid', 'slab', 'room', 'section'].includes(this.store.tool);
     if (e.key === 'Shift') {
       this.shift = true;
       this.refreshCursor();
@@ -477,7 +477,7 @@ export class PlanView {
         this.store.checkpoint();
         d.started = true;
       }
-      if ((el.kind === 'wall' || el.kind === 'beam' || el.kind === 'grid') && (d.key === 'a' || d.key === 'b')) {
+      if ((el.kind === 'wall' || el.kind === 'beam' || el.kind === 'mep' || el.kind === 'grid') && (d.key === 'a' || d.key === 'b')) {
         el[d.key] = p;
         if (el.kind === 'wall') for (const op of openingsOf(this.store.project, el.id)) op.t = clampOpeningT(op.t, op.width, el);
       } else if ((el.kind === 'slab' || el.kind === 'room') && typeof d.key === 'number') {
@@ -559,11 +559,12 @@ export class PlanView {
 
     switch (tool) {
       case 'wall':
-      case 'beam': {
+      case 'beam':
+      case 'mep': {
         const last = this.draft[this.draft.length - 1];
         if (last && dist(last, p) > 0.01) {
           const mark = s.nextMark(tool);
-          const el = tool === 'wall' ? makeWall(lvl, type, last, p, mark) : makeBeam(lvl, type, last, p, mark);
+          const el = tool === 'wall' ? makeWall(lvl, type, last, p, mark) : tool === 'beam' ? makeBeam(lvl, type, last, p, mark) : makeMep(lvl, type, last, p, mark);
           s.transact((pr) => pr.elements.push(el));
         }
         this.draft = [p];
@@ -675,7 +676,7 @@ export class PlanView {
     const sel = this.store.selected();
     if (sel.length !== 1) return [];
     const el = sel[0];
-    if (el.kind === 'wall' || el.kind === 'beam' || el.kind === 'grid') return [{ id: el.id, key: 'a', p: el.a }, { id: el.id, key: 'b', p: el.b }];
+    if (el.kind === 'wall' || el.kind === 'beam' || el.kind === 'mep' || el.kind === 'grid') return [{ id: el.id, key: 'a', p: el.a }, { id: el.id, key: 'b', p: el.b }];
     if (el.kind === 'slab' || el.kind === 'room') return el.points.map((p, i) => ({ id: el.id, key: i, p }));
     return [];
   }
@@ -698,6 +699,7 @@ export class PlanView {
       select: 'Click to select · Shift+click to add · Drag to move · Drag empty space: window (→) / crossing (←) selection',
       wall: n ? 'Click next point · type a length + Enter · Shift = ortho · Esc/right-click to finish' : 'Click the start point of the wall',
       beam: n ? 'Click next point · type a length + Enter · Esc to finish' : 'Click the start point of the beam',
+      mep: n ? 'Click next point of the run · type a length + Enter · Esc to finish' : 'Click the start point of the duct / pipe run (pick the type in Type selector)',
       grid: n ? 'Click the end point of the grid line' : 'Click the start point of the grid line',
       section: n ? 'Click the end point — the section looks to the left of the line you draw' : 'Click the start point of the section line',
       slab: n ? `${n} point(s) · click the first point, double-click or Enter to close the boundary` : 'Click the first corner of the floor boundary',
@@ -790,6 +792,29 @@ export class PlanView {
       ctx.setLineDash([]);
     }
 
+    // MEP (ducts as bands, pipes as thick lines, in system colours)
+    for (const el of onLevel) {
+      if (el.kind !== 'mep') continue;
+      const col = systemColor(el.system);
+      if (el.service === 'duct' || el.width * this.scale > 5) {
+        this.pathPoly(footprint(el, P)!);
+        ctx.fillStyle = this.alpha(col, 0.28);
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        if (el.shape === 'round' || el.service === 'pipe') {
+          ctx.setLineDash([2, 3]);
+          this.line(el.a, el.b);
+          ctx.setLineDash([]);
+        }
+      } else {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(2, el.width * this.scale);
+        this.line(el.a, el.b);
+      }
+    }
+
     // Grids
     for (const el of P.elements) if (el.kind === 'grid') this.drawGrid(el, C);
     if (this.opts.sections || s.tool === 'section') for (const sec of sectionsOf(P)) this.drawSection(sec.a, sec.b, sec.label, C);
@@ -847,7 +872,7 @@ export class PlanView {
     for (const el of s.selected()) {
       if (el.levelId !== lvlId && el.kind !== 'grid') continue;
       highlight(el, C.sel, 2);
-      if (el.kind === 'wall' || el.kind === 'beam') this.dimension(el.a, el.b, el.kind === 'wall' ? el.thickness / 2 + 0.6 : el.width / 2 + 0.6, C);
+      if (el.kind === 'wall' || el.kind === 'beam' || el.kind === 'mep') this.dimension(el.a, el.b, el.kind === 'wall' ? el.thickness / 2 + 0.6 : el.width / 2 + 0.6, C);
     }
     for (const g of this.grips()) {
       const q = this.toScreen(g.p);
@@ -1103,10 +1128,10 @@ export class PlanView {
     const p = this.snap?.p;
     if (!p && tool !== 'door' && tool !== 'window') return;
 
-    if ((tool === 'wall' || tool === 'beam' || tool === 'grid') && this.draft.length && p) {
+    if ((tool === 'wall' || tool === 'beam' || tool === 'mep' || tool === 'grid') && this.draft.length && p) {
       const a = this.draft[this.draft.length - 1];
       const fam = familyById(s.activeType[tool]);
-      const width = tool === 'wall' ? Number(fam?.params.thickness ?? 0.2) : tool === 'beam' ? Number(fam?.params.width ?? 0.3) : 0;
+      const width = tool === 'wall' ? Number(fam?.params.thickness ?? 0.2) : tool === 'beam' || tool === 'mep' ? Number(fam?.params.width ?? 0.3) : 0;
       ctx.strokeStyle = C.sel;
       ctx.fillStyle = this.alpha(C.sel, 0.2);
       ctx.lineWidth = 1.2;

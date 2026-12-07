@@ -1,11 +1,11 @@
 // Properties palette: edit instance parameters of the selection, or the
 // active level and project when nothing is selected.
 
-import { familiesOf, familyById, KIND_LABEL } from '../core/families';
+import { familiesOf, familyById, KIND_LABEL, SYSTEM_COLORS } from '../core/families';
 import { add, clampOpeningT, norm, scale, sub, wallLength } from '../core/geometry';
 import { quantities } from '../core/quantities';
 import type { Store } from '../core/store';
-import type { Element, Wall } from '../core/types';
+import type { Element, Mep, Wall } from '../core/types';
 import { debounce, fmt, h } from './dom';
 import { ICONS } from './icons';
 
@@ -104,6 +104,12 @@ export function mountProperties(root: HTMLElement, store: Store): void {
       }
       case 'room':
         return [levelField(), txt('number', 'Number'), txt('name', 'Name'), txt('comments', 'Comments')];
+      case 'mep':
+        return [levelField(),
+          { label: 'System', type: 'select', options: () => Object.keys(SYSTEM_COLORS).map((s) => [s, s] as [string, string]), get: (e) => (e as Mep).system, set: (e, v) => ((e as Mep).system = String(v)) },
+          { label: 'Shape', type: 'select', options: () => [['rect', 'Rectangular'], ['round', 'Round']], get: (e) => (e as Mep).shape, set: (e, v) => { const m = e as Mep; m.shape = v === 'round' ? 'round' : 'rect'; if (m.shape === 'round') m.height = m.width; } },
+          num('width', 'Width / Ø'), num('height', 'Height'), num('offset', 'Centreline offset', 'm', 0.05), lengthField,
+          pt('a', 'x', 'Start X'), pt('a', 'y', 'Start Y'), pt('b', 'x', 'End X'), pt('b', 'y', 'End Y'), ...common];
       case 'grid':
         return [txt('label', 'Label'), pt('a', 'x', 'Start X'), pt('a', 'y', 'Start Y'), pt('b', 'x', 'End X'), pt('b', 'y', 'End Y')];
     }

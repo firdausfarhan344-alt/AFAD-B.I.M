@@ -3,7 +3,7 @@
 import { familyById } from './families';
 import { clampOpeningT } from './geometry';
 import { uid } from './store';
-import type { Beam, Column, Door, Grid, Level, Room, Slab, Vec2, Wall, Window } from './types';
+import type { Beam, Column, Door, Grid, Level, Mep, Room, Slab, Vec2, Wall, Window } from './types';
 
 const p = (fid: string) => familyById(fid)?.params ?? {};
 const num = (x: unknown, d: number) => (typeof x === 'number' ? x : d);
@@ -44,6 +44,22 @@ export function makeBeam(level: Level, fid: string, a: Vec2, b: Vec2, mark = '')
     depth: num(f.depth, 0.6),
     topOffset: level.height || 3,
     material: str(f.material, 'concrete'),
+  };
+}
+
+export function makeMep(level: Level, fid: string, a: Vec2, b: Vec2, mark = ''): Mep {
+  const f = p(fid);
+  const round = f.shape === 'round';
+  const w = num(f.width, 0.3);
+  return {
+    id: uid(), kind: 'mep', levelId: level.id, familyId: fid, mark, comments: '',
+    a: { ...a }, b: { ...b },
+    service: f.service === 'pipe' ? 'pipe' : 'duct',
+    shape: round ? 'round' : 'rect',
+    width: w,
+    height: round ? w : num(f.height, 0.3),
+    offset: Math.min(num(f.offset, 2.9), Math.max(0.3, (level.height || 3) - 0.5)),
+    system: str(f.system, 'Supply Air'),
   };
 }
 

@@ -6,9 +6,9 @@ export interface Vec2 {
   y: number;
 }
 
-export type Kind = 'wall' | 'column' | 'beam' | 'slab' | 'door' | 'window' | 'room' | 'grid';
+export type Kind = 'wall' | 'column' | 'beam' | 'slab' | 'door' | 'window' | 'room' | 'grid' | 'mep';
 
-export type Discipline = 'Architecture' | 'Structure' | 'Annotation';
+export type Discipline = 'Architecture' | 'Structure' | 'MEP' | 'Annotation';
 
 export interface Level {
   id: string;
@@ -107,7 +107,24 @@ export interface Grid extends BaseElement {
   label: string;
 }
 
-export type Element = Wall | Column | Beam | Slab | Door | Window | Room | Grid;
+/** Duct or pipe segment (MEP). */
+export interface Mep extends BaseElement {
+  kind: 'mep';
+  a: Vec2;
+  b: Vec2;
+  service: 'duct' | 'pipe';
+  shape: 'rect' | 'round';
+  /** Width (or diameter when round), metres. */
+  width: number;
+  /** Height (equal to width when round), metres. */
+  height: number;
+  /** Centreline height above the level, metres. */
+  offset: number;
+  /** System name, e.g. Supply Air, Domestic Cold Water. */
+  system: string;
+}
+
+export type Element = Wall | Column | Beam | Slab | Door | Window | Room | Grid | Mep;
 
 export type CostUnit = 'm3' | 'm2' | 'kg';
 

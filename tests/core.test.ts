@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runChecks } from '../src/core/clash';
-import { makeColumn, makeOpening, makeWall } from '../src/core/create';
+import { makeBeam, makeColumn, makeMep, makeOpening, makeWall } from '../src/core/create';
 import { emptyProject, generateBuilding } from '../src/core/demo';
 import { fmtLevel, primsBox } from '../src/core/drawing';
 import { defaultTitleInfo, exportDXF } from '../src/core/dxf';
@@ -293,5 +293,43 @@ describe('project files', () => {
     expect(q.ottv).toEqual(p.ottv);
     expect(q.sections).toEqual(p.sections);
     expect(q.underlays).toEqual(p.underlays);
+  });
+});
+
+describe('MEP', () => {
+  it('demo building has ducts and pipes that do not clash with the structure', () => {
+    const p = generateBuilding();
+    const mep = p.elements.filter((e) => e.kind === 'mep');
+    expect(mep.length).toBeGreaterThan(4);
+    const issues = runChecks(p).filter((i) => i.ids.some((id) => mep.some((m) => m.id === id)));
+    expect(issues.filter((i) => i.severity === 'clash')).toEqual([]);
+  });
+
+  it('flags a duct running through a beam and a pipe crossing a wall', () => {
+    const p = emptyProject();
+    const lvl = p.levels[0];
+    p.elements.push(makeBeam(lvl, 'beam-rc-300x600', { x: 0, y: 2 }, { x: 8, y: 2 }));
+    const duct = makeMep(lvl, 'duct-sa-600x400', { x: 4, y: 0 }, { x: 4, y: 5 });
+    duct.offset = lvl.height - 0.3; // right in the beam depth
+    p.elements.push(duct);
+    p.elements.push(makeWall(lvl, 'wall-brick-230', { x: 6, y: 0 }, { x: 6, y: 5 }));
+    p.elements.push(makeMep(lvl, 'pipe-cw-50', { x: 5, y: 3 }, { x: 7, y: 3 }));
+    const issues = runChecks(p);
+    expect(issues.some((i) => i.severity === 'clash' && i.ids.includes(duct.id))).toBe(true);
+    expect(issues.some((i) => /sleeve/i.test(i.message))).toBe(true);
+  });
+
+  it('exports IFC duct/pipe segments and distribution systems, priced in the BOQ', () => {
+    const p = generateBuilding();
+    const ifc = exportIFC(p, { timestamp: new Date(0), rand: () => 0.5 });
+    expect(ifc).toMatch(/IFCDUCTSEGMENT\(/);
+    expect(ifc).toMatch(/IFCPIPESEGMENT\(/);
+    expect(ifc).toMatch(/IFCDISTRIBUTIONSYSTEM\(/);
+    const lines = boq(p).filter((l) => /duct|pipe/i.test(l.description));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((l) => l.amount > 0)).toBe(true);
+    const plan = planDrawing(p, p.levels[0].id, { scale: 100 });
+    expect(plan.prims.some((q) => q.l === 'M-HVAC-DUCT')).toBe(true);
+    expect(plan.prims.some((q) => q.l === 'P-PIPE')).toBe(true);
   });
 });

@@ -26,7 +26,7 @@ export function projectWorkbook(project: Project, opts: { author?: string } = {}
   });
 
   // --- schedules ---
-  const kinds: Kind[] = ['wall', 'door', 'window', 'room', 'slab', 'column', 'beam'];
+  const kinds: Kind[] = ['wall', 'door', 'window', 'room', 'slab', 'column', 'beam', 'mep'];
   for (const k of kinds) {
     const s = schedule(project, k);
     if (!s.rows.length) continue;

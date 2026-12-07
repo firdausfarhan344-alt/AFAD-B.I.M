@@ -3,10 +3,10 @@
 
 import { KIND_LABEL } from './families';
 import {
-  convexOverlap, dist, footprint, openingInterval, openingsOf, pointInPolygon,
+  bandCorners, convexOverlap, dist, footprint, lerp, lineIntersection, openingInterval, openingsOf, pointInPolygon,
   rectCorners, segmentDistance, wallLength, zRange,
 } from './geometry';
-import type { Beam, Column, Element, Project, Vec2, Wall } from './types';
+import type { Beam, Column, Element, Mep, Project, Slab, Vec2, Wall } from './types';
 
 export interface Issue {
   id: string;
@@ -22,10 +22,20 @@ function label(el: Element): string {
 }
 
 /** True when a linear element's endpoint sits on (joins) another element. */
-function joined(a: Wall | Beam, b: Wall | Beam): boolean {
-  const half = (e: Wall | Beam) => (e.kind === 'wall' ? e.thickness : e.width) / 2;
+function joined(a: Wall | Beam | Mep, b: Wall | Beam | Mep): boolean {
+  const half = (e: Wall | Beam | Mep) => (e.kind === 'wall' ? e.thickness : e.width) / 2;
   for (const p of [a.a, a.b]) if (segmentDistance(p, b.a, b.b).d <= half(b) + TOL) return true;
   for (const p of [b.a, b.b]) if (segmentDistance(p, a.a, a.b).d <= half(a) + TOL) return true;
+  return false;
+}
+
+/** True when a duct/pipe run crosses or lies inside a (possibly concave) polygon. */
+function bandInPolygon(m: Mep, poly: Vec2[]): boolean {
+  if (pointInPolygon(m.a, poly) || pointInPolygon(m.b, poly) || pointInPolygon(lerp(m.a, m.b, 0.5), poly)) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const x = lineIntersection(m.a, m.b, poly[i], poly[(i + 1) % poly.length]);
+    if (x && segmentDistance(x, m.a, m.b).d < 1e-6 && segmentDistance(x, poly[i], poly[(i + 1) % poly.length]).d < 1e-6) return true;
+  }
   return false;
 }
 
@@ -64,6 +74,38 @@ export function runChecks(project: Project): Issue[] {
         message: `${label(a)} intersects ${label(b)} (${(depth * 1000).toFixed(0)} mm × ${(zo * 1000).toFixed(0)} mm)`,
         ids: [a.id, b.id],
       });
+    }
+  }
+
+  // MEP coordination: ducts/pipes against structure, walls and each other.
+  const meps = project.elements.filter((e): e is Mep => e.kind === 'mep');
+  const mepGeo = meps.map((m) => ({ el: m, poly: bandCorners(m.a, m.b, m.width), z: zRange(m, project) }));
+  const hosts = [...geo, ...project.elements.filter((e): e is Slab => e.kind === 'slab').map((s) => ({ el: s as Element, poly: s.points, z: zRange(s, project) }))];
+  for (const M of mepGeo) {
+    for (const H of hosts) {
+      if (!H.poly) continue;
+      const zo = Math.min(M.z[1], H.z[1]) - Math.max(M.z[0], H.z[0]);
+      if (zo <= TOL) continue;
+      const depth = H.el.kind === 'slab' ? (bandInPolygon(M.el, H.poly) ? M.el.width : 0) : convexOverlap(M.poly, H.poly);
+      if (depth <= TOL) continue;
+      const wall = H.el.kind === 'wall';
+      issues.push({
+        id: `mep:${M.el.id}:${H.el.id}`,
+        severity: wall ? 'warning' : 'clash',
+        message: wall ? `${label(M.el)} (${M.el.system}) passes through ${label(H.el)} — needs a sleeve / opening` : `${label(M.el)} (${M.el.system}) clashes with ${label(H.el)} (${(zo * 1000).toFixed(0)} mm vertical overlap)`,
+        ids: [M.el.id, H.el.id],
+      });
+    }
+  }
+  for (let i = 0; i < mepGeo.length; i++) {
+    for (let j = i + 1; j < mepGeo.length; j++) {
+      const A = mepGeo[i];
+      const B = mepGeo[j];
+      const zo = Math.min(A.z[1], B.z[1]) - Math.max(A.z[0], B.z[0]);
+      if (zo <= TOL || joined(A.el, B.el)) continue;
+      const depth = convexOverlap(A.poly, B.poly);
+      if (depth <= TOL) continue;
+      issues.push({ id: `mepx:${A.el.id}:${B.el.id}`, severity: 'clash', message: `${label(A.el)} (${A.el.system}) clashes with ${label(B.el)} (${B.el.system})`, ids: [A.el.id, B.el.id] });
     }
   }
 

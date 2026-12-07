@@ -169,6 +169,7 @@ export function footprint(el: Element, project: Project): Vec2[] | null {
     case 'wall':
       return bandCorners(el.a, el.b, el.thickness);
     case 'beam':
+    case 'mep':
       return bandCorners(el.a, el.b, el.width);
     case 'column':
       return rectCorners(el.pos, el.width, el.depth, el.rotation);
@@ -202,6 +203,8 @@ export function zRange(el: Element, project: Project): [number, number] {
       return [e, e + el.height];
     case 'beam':
       return [e + el.topOffset - el.depth, e + el.topOffset];
+    case 'mep':
+      return [e + el.offset - el.height / 2, e + el.offset + el.height / 2];
     case 'slab':
       return [e + el.offset - el.thickness, e + el.offset];
     case 'door':
@@ -220,6 +223,7 @@ export function snapPoints(el: Element): Vec2[] {
   switch (el.kind) {
     case 'wall':
     case 'beam':
+    case 'mep':
     case 'grid':
       return [el.a, el.b, lerp(el.a, el.b, 0.5)];
     case 'column':
@@ -236,6 +240,7 @@ export function translateElement(el: Element, d: Vec2, project: Project): void {
   switch (el.kind) {
     case 'wall':
     case 'beam':
+    case 'mep':
     case 'grid':
       el.a = add(el.a, d);
       el.b = add(el.b, d);
@@ -276,7 +281,7 @@ export function elementCenter(el: Element, project: Project): Vec2 {
 
 /** Plan hit-test on a level; returns the top-most element under p. */
 export function hitTest(project: Project, levelId: string, p: Vec2, tol: number): Element | null {
-  const priority: Record<string, number> = { door: 0, window: 0, column: 1, wall: 2, beam: 3, grid: 4, room: 5, slab: 6 };
+  const priority: Record<string, number> = { door: 0, window: 0, mep: 1, column: 1, wall: 2, beam: 3, grid: 4, room: 5, slab: 6 };
   const candidates = project.elements
     .filter((e) => e.levelId === levelId || e.kind === 'grid')
     .sort((x, y) => priority[x.kind] - priority[y.kind]);
@@ -291,6 +296,7 @@ export function hitsElement(el: Element, project: Project, p: Vec2, tol: number)
     case 'wall':
       return segmentDistance(p, el.a, el.b).d <= el.thickness / 2 + tol;
     case 'beam':
+    case 'mep':
       return segmentDistance(p, el.a, el.b).d <= el.width / 2 + tol;
     case 'grid':
       return segmentDistance(p, el.a, el.b).d <= tol;

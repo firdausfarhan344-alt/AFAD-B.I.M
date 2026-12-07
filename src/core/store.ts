@@ -25,7 +25,7 @@ export class Store {
   constructor(project: Project) {
     this.project = project;
     this.activeLevelId = project.levels[0]?.id ?? '';
-    const kinds: Kind[] = ['wall', 'column', 'beam', 'slab', 'door', 'window', 'room', 'grid'];
+    const kinds: Kind[] = ['wall', 'column', 'beam', 'slab', 'door', 'window', 'room', 'grid', 'mep'];
     this.activeType = Object.fromEntries(kinds.map((k) => [k, defaultFamily(k).id])) as Record<Kind, string>;
   }
 
@@ -123,7 +123,7 @@ export class Store {
   }
 
   nextMark(kind: Kind): string {
-    const prefix: Record<Kind, string> = { wall: 'W', column: 'C', beam: 'B', slab: 'F', door: 'D', window: 'WN', room: '', grid: '' };
+    const prefix: Record<Kind, string> = { wall: 'W', column: 'C', beam: 'B', slab: 'F', door: 'D', window: 'WN', room: '', grid: '', mep: 'M' };
     const n = this.project.elements.filter((e) => e.kind === kind).length + 1;
     return prefix[kind] ? `${prefix[kind]}${String(n).padStart(2, '0')}` : '';
   }

@@ -1,7 +1,7 @@
 // Parametric building generator: grids, RC frame, envelope, partitions,
 // openings, floors and rooms from a handful of inputs.
 
-import { makeBeam, makeColumn, makeGrid, makeOpening, makeRoom, makeSlab, makeWall } from './create';
+import { makeBeam, makeColumn, makeGrid, makeMep, makeOpening, makeRoom, makeSlab, makeWall } from './create';
 import { DEFAULT_MATERIALS } from './families';
 import { uid } from './store';
 import type { Element, Level, Project, Vec2 } from './types';
@@ -58,6 +58,7 @@ export function generateBuilding(o: BuildingOptions = {}): Project {
   let w = 1;
   let d = 1;
   let wn = 1;
+  let mp = 1;
   const mark = (p: string, k: number) => `${p}${String(k).padStart(2, '0')}`;
 
   for (const lvl of levels.slice(0, n)) {
@@ -104,6 +105,18 @@ export function generateBuilding(o: BuildingOptions = {}): Project {
       els.push(wall);
       els.push(makeOpening('door', wall, 'door-single-900', 0.5, mark('D', d++)));
     }
+
+    // MEP in the ceiling void, below the beams (beam soffit at fh - 0.6)
+    const soffit = fh - beamDepth;
+    const run = (fid: string, a: Vec2, bb: Vec2, offset: number) => {
+      const m = makeMep(lvl, fid, a, bb, mark('M', mp++));
+      m.offset = offset;
+      els.push(m);
+    };
+    run('duct-sa-600x400', { x: sx / 2, y: 1 }, { x: sx / 2, y: Ly - 1 }, soffit - 0.25);
+    if (bx > 2) run('duct-ra-500x300', { x: Lx - sx / 2, y: 1 }, { x: Lx - sx / 2, y: Ly - 1 }, soffit - 0.2);
+    if (bx > 1) run('pipe-cw-50', { x: sx * 1.5, y: 0.6 }, { x: sx * 1.5, y: Ly - 0.6 }, soffit - 0.5);
+    run('pipe-fp-150', { x: sx / 2 + 1, y: Ly / 2 }, { x: px - 1, y: Ly / 2 }, soffit - 0.15);
 
     const no = lvl.name.replace(/\D/g, '') || '1';
     const names = ground ? ['Lobby', 'Retail'] : ['Open Office', 'Meeting Suite'];

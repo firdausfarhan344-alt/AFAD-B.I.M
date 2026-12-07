@@ -14,12 +14,12 @@ export interface RibbonActions {
 }
 
 export const TOOL_SHORTCUTS: Record<string, ToolId> = {
-  MD: 'select', ME: 'measure', WA: 'wall', DR: 'door', WN: 'window', RM: 'room', SB: 'slab', CL: 'column', BM: 'beam', GR: 'grid', SE: 'section',
+  MD: 'select', ME: 'measure', WA: 'wall', DR: 'door', WN: 'window', RM: 'room', SB: 'slab', CL: 'column', BM: 'beam', GR: 'grid', SE: 'section', DT: 'mep',
 };
 const shortcutOf = (t: ToolId) => Object.entries(TOOL_SHORTCUTS).find(([, v]) => v === t)?.[0] ?? '';
 
 const TOOL_LABEL: Record<ToolId, string> = {
-  select: 'Modify', measure: 'Measure', wall: 'Wall', door: 'Door', window: 'Window', room: 'Room', slab: 'Floor', column: 'Column', beam: 'Beam', grid: 'Grid', section: 'Section',
+  select: 'Modify', measure: 'Measure', wall: 'Wall', door: 'Door', window: 'Window', room: 'Room', slab: 'Floor', column: 'Column', beam: 'Beam', grid: 'Grid', section: 'Section', mep: 'Duct/Pipe',
 };
 
 export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, actions: RibbonActions): void {
@@ -48,6 +48,7 @@ export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, act
       ),
       group('Architecture', toolBtn('wall'), toolBtn('door'), toolBtn('window'), toolBtn('slab'), toolBtn('room')),
       group('Structure', toolBtn('column'), toolBtn('beam'), toolBtn('grid')),
+      group('MEP', toolBtn('mep')),
       group('View & output',
         toolBtn('section'),
         actionBtn('cad', 'Import CAD', 'Import a DXF drawing as an underlay to trace over', actions.importCAD),

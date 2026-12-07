@@ -117,6 +117,26 @@ export function planDrawing(project: Project, levelId: string, opts: { scale: nu
     prims.push({ t: 'line', l: 'S-BEAM', a: fp[0], b: fp[1] }, { t: 'line', l: 'S-BEAM', a: fp[2], b: fp[3] });
   }
 
+  // MEP: ducts as double lines, pipes as single centre lines, with size labels
+  for (const el of els) {
+    if (el.kind !== 'mep') continue;
+    const L = Math.hypot(el.b.x - el.a.x, el.b.y - el.a.y);
+    if (L < 1e-6) continue;
+    const mid = { x: (el.a.x + el.b.x) / 2, y: (el.a.y + el.b.y) / 2 };
+    let rot = (Math.atan2(el.b.y - el.a.y, el.b.x - el.a.x) * 180) / Math.PI;
+    if (rot > 90.01 || rot < -89.99) rot += rot > 0 ? -180 : 180;
+    const size = el.shape === 'round' ? `Ø${Math.round(el.width * 1000)}` : `${Math.round(el.width * 1000)}x${Math.round(el.height * 1000)}`;
+    if (el.service === 'duct') {
+      const fp = footprint(el, project)!;
+      prims.push({ t: 'poly', l: 'M-HVAC-DUCT', pts: fp, closed: true });
+      prims.push({ t: 'text', l: 'M-ANNO-TEXT', p: mid, h: 0.15, s: `${size} ${el.system}`, align: 'c', valign: 'm', rot });
+    } else {
+      prims.push({ t: 'line', l: 'P-PIPE', a: el.a, b: el.b });
+      const n = { x: -(el.b.y - el.a.y) / L, y: (el.b.x - el.a.x) / L };
+      prims.push({ t: 'text', l: 'M-ANNO-TEXT', p: { x: mid.x + n.x * 0.15, y: mid.y + n.y * 0.15 }, h: 0.12, s: `${size} ${el.system}`, align: 'c', valign: 'b', rot });
+    }
+  }
+
   // Walls: cut outline per solid piece + hatch, openings as blocks
   for (const el of els) {
     if (el.kind !== 'wall' || wallLength(el) < 1e-6) continue;
@@ -416,6 +436,9 @@ function beyondFaces(project: Project, f: Frame, skip: (el: Element) => boolean)
         break;
       case 'beam':
         faces.push(projectedFace(f, bandCorners(el.a, el.b, el.width), e + el.topOffset - el.depth, e + el.topOffset, 'A-ELEV'));
+        break;
+      case 'mep':
+        faces.push(projectedFace(f, bandCorners(el.a, el.b, el.width), e + el.offset - el.height / 2, e + el.offset + el.height / 2, el.service === 'duct' ? 'M-HVAC-DUCT' : 'P-PIPE'));
         break;
       default:
         break;

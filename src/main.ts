@@ -133,6 +133,7 @@ const actions = {
             break;
           case 'wall':
           case 'beam':
+          case 'mep':
           case 'grid': {
             const c = { x: (el.a.x + el.b.x) / 2, y: (el.a.y + el.b.y) / 2 };
             el.a = rot90(el.a, c);
@@ -161,7 +162,7 @@ function rot90(p: Vec2, c: Vec2): Vec2 {
 }
 
 function moveBy(el: Element, d: Vec2) {
-  if (el.kind === 'wall' || el.kind === 'beam' || el.kind === 'grid') {
+  if (el.kind === 'wall' || el.kind === 'beam' || el.kind === 'mep' || el.kind === 'grid') {
     el.a = add(el.a, d);
     el.b = add(el.b, d);
   } else if (el.kind === 'column') el.pos = add(el.pos, d);
@@ -464,7 +465,7 @@ window.addEventListener('beforeunload', () => autosave(store.project));
 
 // ---------- command palette ----------
 
-const tools: [ToolId, string][] = [['select', 'Modify / Select'], ['measure', 'Measure'], ['section', 'Section line'], ['wall', 'Wall'], ['door', 'Door'], ['window', 'Window'], ['slab', 'Floor'], ['room', 'Room'], ['column', 'Structural column'], ['beam', 'Beam'], ['grid', 'Grid']];
+const tools: [ToolId, string][] = [['select', 'Modify / Select'], ['measure', 'Measure'], ['section', 'Section line'], ['wall', 'Wall'], ['door', 'Door'], ['window', 'Window'], ['slab', 'Floor'], ['room', 'Room'], ['column', 'Structural column'], ['beam', 'Beam'], ['mep', 'Duct / pipe'], ['grid', 'Grid']];
 const keyFor = (t: ToolId) => Object.entries(TOOL_SHORTCUTS).find(([, v]) => v === t)?.[0];
 
 const commands = (): Command[] => [

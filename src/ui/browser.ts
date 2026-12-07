@@ -104,7 +104,7 @@ export function mountBrowser(root: HTMLElement, store: Store, hooks: BrowserHook
       );
     }
 
-    const kinds: Kind[] = ['wall', 'door', 'window', 'slab', 'room', 'column', 'beam', 'grid'];
+    const kinds: Kind[] = ['wall', 'door', 'window', 'slab', 'room', 'column', 'beam', 'mep', 'grid'];
     const tree = h('div', { class: 'list' });
     for (const k of kinds) {
       const els = store.project.elements.filter((e) => e.kind === k && (k === 'grid' || e.levelId === store.activeLevelId));
