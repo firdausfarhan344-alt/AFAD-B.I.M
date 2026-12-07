@@ -162,6 +162,47 @@ function chain(segs: [Vec2, Vec2][]): Vec2[][] {
   return lines;
 }
 
+/** Parts of polylines that lie outside an axis-aligned rectangle (contours stop at the pad). */
+export function clipOutside(lines: Vec2[][], rect: Vec2[]): Vec2[][] {
+  const b = bboxOf(rect);
+  const out: Vec2[][] = [];
+  for (const line of lines) {
+    let cur: Vec2[] = [];
+    const flush = () => {
+      if (cur.length > 1) out.push(cur);
+      cur = [];
+    };
+    for (let i = 0; i + 1 < line.length; i++) {
+      const p = line[i], q = line[i + 1];
+      const d = { x: q.x - p.x, y: q.y - p.y };
+      // Liang–Barsky: [t0, t1] is the part inside the rectangle.
+      let t0 = 0, t1 = 1;
+      const clip = (den: number, num: number) => {
+        if (Math.abs(den) < 1e-12) return num >= 0;
+        const t = num / den;
+        if (den < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+        else { if (t < t0) return false; if (t < t1) t1 = t; }
+        return true;
+      };
+      const hit = clip(-d.x, p.x - b.minX) && clip(d.x, b.maxX - p.x) && clip(-d.y, p.y - b.minY) && clip(d.y, b.maxY - p.y) && t1 > t0;
+      const at = (t: number) => ({ x: p.x + d.x * t, y: p.y + d.y * t });
+      if (!hit) {
+        if (!cur.length) cur.push(p);
+        cur.push(q);
+        continue;
+      }
+      if (t0 > 1e-9) {
+        if (!cur.length) cur.push(p);
+        cur.push(at(t0));
+      }
+      flush();
+      if (t1 < 1 - 1e-9) cur.push(at(t1), q);
+    }
+    flush();
+  }
+  return out;
+}
+
 // ---------- building pad and earthworks ----------
 
 /** Pad outline: the lowest level's slabs' bounding box grown by the margin. */

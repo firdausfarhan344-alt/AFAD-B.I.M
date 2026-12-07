@@ -5,7 +5,7 @@
 import { defaultTitleInfo, sheetsToDXF } from '../core/dxf';
 import { sheetsToPDF } from '../core/pdf';
 import { sheetToSVG } from '../core/render';
-import { layoutSheet, SCALES, SHEET_SIZES, type Sheet, type SheetSize } from '../core/sheet';
+import { groupViews, layoutGroup, memoView, SCALES, SHEET_SIZES, type Sheet, type SheetSize } from '../core/sheet';
 import { download, safeName } from '../core/storage';
 import type { Store } from '../core/store';
 import type { ProjectMeta } from '../core/types';
@@ -36,13 +36,14 @@ function sheetNumbers(views: ViewSpec[], prefix: string): string[] {
 
 export function openPublish(store: Store): void {
   const project = store.project;
-  const views = availableViews(project);
-  const prefs = JSON.parse(localStorage.getItem(PREFS) ?? '{}') as { size?: SheetSize; scale?: string; units?: 'mm' | 'm'; frames?: boolean };
+  const views = availableViews(project).map(memoView);
+  const prefs = JSON.parse(localStorage.getItem(PREFS) ?? '{}') as { size?: SheetSize; scale?: string; units?: 'mm' | 'm'; frames?: boolean; combine?: boolean };
   const state = {
     size: (prefs.size ?? 'A1') as SheetSize,
     scale: prefs.scale ?? 'auto',
     units: prefs.units ?? 'mm',
     frames: prefs.frames ?? true,
+    combine: prefs.combine ?? false,
     selected: new Set(views.map((v) => v.id)),
     current: views[0]?.id,
   };
@@ -50,21 +51,31 @@ export function openPublish(store: Store): void {
   const cache = new Map<string, Sheet>();
 
   const chosen = () => views.filter((v) => state.selected.has(v.id));
-  const buildSheet = (v: ViewSpec, i: number, n: number, number: string): Sheet => {
-    const key = `${v.id}|${state.size}|${state.scale}|${number}|${i}/${n}|${JSON.stringify(meta)}`;
+  const scaleArg = () => (state.scale === 'auto' ? 'auto' : Number(state.scale));
+  const buildSheet = (group: ViewSpec[], i: number, n: number, number: string): Sheet => {
+    const key = `${group.map((v) => v.id).join(',')}|${state.size}|${state.scale}|${number}|${i}/${n}|${JSON.stringify(meta)}`;
     let s = cache.get(key);
     if (!s) {
-      s = layoutSheet(v, state.size, defaultTitleInfo(project, meta), state.scale === 'auto' ? 'auto' : Number(state.scale), number, `${i + 1}/${n}`);
+      s = layoutGroup(group, state.size, defaultTitleInfo(project, meta), scaleArg(), number, `${i + 1}/${n}`) ?? layoutGroup([group[0]], state.size, defaultTitleInfo(project, meta), scaleArg(), number, `${i + 1}/${n}`)!;
       cache.set(key, s);
     }
     return s;
   };
-  const buildSet = (): Sheet[] => {
-    const list = chosen();
-    const nums = sheetNumbers(list, meta.prefix ?? 'A-');
-    return list.map((v, i) => buildSheet(v, i, list.length, nums[i]));
+  const groupCache = new Map<string, ViewSpec[][]>();
+  /** Views per sheet: one each, or packed several to a sheet. */
+  const groups = (list = chosen()): ViewSpec[][] => {
+    if (!state.combine) return list.map((v) => [v]);
+    const key = `${list.map((v) => v.id).join(',')}|${state.size}|${state.scale}`;
+    let g = groupCache.get(key);
+    if (!g) groupCache.set(key, (g = groupViews(list, state.size, scaleArg())));
+    return g;
   };
-  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ size: state.size, scale: state.scale, units: state.units, frames: state.frames }));
+  const buildSet = (): Sheet[] => {
+    const gs = groups();
+    const nums = sheetNumbers(gs.map((g) => g[0]), meta.prefix ?? 'A-');
+    return gs.map((g, i) => buildSheet(g, i, gs.length, nums[i]));
+  };
+  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify({ size: state.size, scale: state.scale, units: state.units, frames: state.frames, combine: state.combine }));
 
   // ---------- layout ----------
   const overlay = h('div', { class: 'overlay publish-overlay' });
@@ -79,10 +90,11 @@ export function openPublish(store: Store): void {
       preview.replaceChildren(h('div', { class: 'pub-empty' }, 'Select a view'));
       return;
     }
-    const idx = Math.max(0, list.indexOf(v));
-    const nums = sheetNumbers(list.length && list.includes(v) ? list : [v], meta.prefix ?? 'A-');
     try {
-      const s = buildSheet(v, idx, Math.max(1, list.length), nums[list.includes(v) ? idx : 0]);
+      const gs = list.includes(v) ? groups(list) : [[v]];
+      const idx = Math.max(0, gs.findIndex((g) => g.includes(v)));
+      const nums = sheetNumbers(gs.map((g) => g[0]), meta.prefix ?? 'A-');
+      const s = buildSheet(gs[idx], idx, gs.length, nums[idx]);
       preview.innerHTML = sheetToSVG(s).replace(/width="[\d.]+mm" height="[\d.]+mm"/, 'preserveAspectRatio="xMidYMid meet"');
       info.textContent = `${s.number} · ${s.title} · ${s.size} · 1:${s.scale}`;
     } catch (e) {
@@ -91,9 +103,9 @@ export function openPublish(store: Store): void {
   };
 
   const renderList = () => {
-    const groups: [string, string][] = [['plan', 'Floor plans'], ['elev', 'Elevations'], ['sect', 'Sections']];
+    const kinds: [string, string][] = [['plan', 'Floor plans'], ['elev', 'Elevations'], ['sect', 'Sections'], ['sched', 'Schedules']];
     list.replaceChildren(
-      ...groups.flatMap(([k, label]) => {
+      ...kinds.flatMap(([k, label]) => {
         const items = views.filter((v) => v.id.startsWith(`${k}-`));
         if (!items.length) return [];
         return [
@@ -108,6 +120,7 @@ export function openPublish(store: Store): void {
                   if ((e.target as HTMLInputElement).checked) state.selected.add(v.id);
                   else state.selected.delete(v.id);
                   updateCount();
+                  if (state.combine) renderPreview();
                 },
               }),
               h('span', {}, v.title),
@@ -134,7 +147,10 @@ export function openPublish(store: Store): void {
       }));
 
   const count = h('span', { class: 'pub-count' });
-  const updateCount = () => (count.textContent = `${state.selected.size} sheet${state.selected.size === 1 ? '' : 's'}`);
+  const updateCount = () => {
+    const n = state.combine ? groups().length : state.selected.size;
+    count.textContent = `${state.selected.size} view${state.selected.size === 1 ? '' : 's'} → ${n} sheet${n === 1 ? '' : 's'}`;
+  };
 
   const base = () => safeName(project.name);
   const guard = (fn: () => void | Promise<void>) => async () => {
@@ -160,7 +176,7 @@ export function openPublish(store: Store): void {
     svg: () => {
       const v = views.find((x) => x.id === state.current);
       if (!v) return;
-      const s = buildSheet(v, 0, 1, sheetNumbers([v], meta.prefix ?? 'A-')[0]);
+      const s = buildSheet([v], 0, 1, sheetNumbers([v], meta.prefix ?? 'A-')[0]);
       download(`${base()}_${safeName(s.title)}.svg`, sheetToSVG(s), 'image/svg+xml');
     },
     dwg: guard(async () => {
@@ -212,8 +228,11 @@ export function openPublish(store: Store): void {
             count),
           list,
           h('div', { class: 'pub-group' }, 'Sheet'),
-          h('label', { class: 'pub-field' }, h('span', {}, 'Size'), select(state.size, sizeOpts, (v) => ((state.size = v), savePrefs(), renderPreview()))),
-          h('label', { class: 'pub-field' }, h('span', {}, 'Scale'), select(state.scale, scaleOpts, (v) => ((state.scale = v), savePrefs(), renderPreview()))),
+          h('label', { class: 'pub-field' }, h('span', {}, 'Size'), select(state.size, sizeOpts, (v) => ((state.size = v), savePrefs(), renderPreview(), updateCount()))),
+          h('label', { class: 'pub-field' }, h('span', {}, 'Scale'), select(state.scale, scaleOpts, (v) => ((state.scale = v), savePrefs(), renderPreview(), updateCount()))),
+          h('label', { class: 'pub-check', title: 'Pack several views (and schedules) onto one sheet at a common scale, like placing views on a Revit sheet' },
+            h('input', { type: 'checkbox', checked: state.combine, onchange: (e: Event) => ((state.combine = (e.target as HTMLInputElement).checked), savePrefs(), renderPreview(), updateCount()) }),
+            'Combine views on sheets'),
           h('div', { class: 'pub-group' }, 'Title block'),
           metaField('firm', 'Firm', 'AFAD BIM'),
           metaField('client', 'Client'),

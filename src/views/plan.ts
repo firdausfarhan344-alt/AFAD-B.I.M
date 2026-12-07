@@ -12,7 +12,7 @@ import {
 import { extentsOf } from '../core/dxfimport';
 import { uid, type Store } from '../core/store';
 import { nextSectionLabel, sectionsOf } from '../core/views';
-import { contours, delaunay, padPolygon, terrainOf, type Contour } from '../core/terrain';
+import { clipOutside, contours, delaunay, padPolygon, terrainOf, type Contour } from '../core/terrain';
 import type { Element, Grid, Opening, Terrain, Underlay, Vec2, Wall } from '../core/types';
 
 type SnapKind = 'end' | 'mid' | 'center' | 'int' | 'vertex' | 'step';
@@ -356,10 +356,11 @@ export class PlanView {
     if (!t || !raw || !t.visible) return;
     const lowest = [...P.levels].sort((a, b) => a.elevation - b.elevation)[0];
     if (lowest?.id !== this.store.activeLevelId) return;
-    const key = `${t.contourInterval}`;
+    const key = `${t.contourInterval}|${t.padMargin}|${P.elements.length}`;
     let c = this.contourCache.get(raw);
     if (!c || c.key !== key) {
-      c = { key, cs: contours(delaunay(t.points), t.contourInterval) };
+      const pad = padPolygon(P, t.padMargin);
+      c = { key, cs: contours(delaunay(t.points), t.contourInterval).map((ct) => ({ ...ct, lines: pad ? clipOutside(ct.lines, pad) : ct.lines })) };
       this.contourCache.set(raw, c);
     }
     const { ctx } = this;

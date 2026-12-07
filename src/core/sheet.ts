@@ -35,11 +35,19 @@ export interface Sheet {
   number: string;
   title: string;
   scale: number;
+  /** First viewport (kept for single-view callers). */
   view: Drawing;
   /** Model metres → paper millimetres. */
   place: Xform;
+  /** Every view on the sheet, all at `scale`. */
+  viewports: Viewport[];
   /** Border, title block, north arrow (paper mm). */
   paper: Prim[];
+}
+
+export interface Viewport {
+  view: Drawing;
+  place: Xform;
 }
 
 const L = 'A-ANNO-TTLB';
@@ -53,43 +61,134 @@ function frameGeometry(size: SheetSize) {
   return { W, H, left, m, tbW, tbH, area: { x0: left + 6, y0: m + tbH + 6, x1: W - m - 6, y1: H - m - 6 } };
 }
 
-/** Lays a view out on a sheet, choosing the largest standard scale that fits. */
-export function layoutSheet(view: ViewSpec, size: SheetSize, info: TitleInfo, scale: number | 'auto', number: string, sheetOf: string): Sheet {
-  const g = frameGeometry(size);
-  const aw = g.area.x1 - g.area.x0;
-  const ah = g.area.y1 - g.area.y0;
+/** The largest standard scale at which a view fits the drawing area (and the drawing made at it). */
+function bestScale(view: ViewSpec, aw: number, ah: number): { s: number; drawing: Drawing } {
   const fits = (d: Drawing, s: number) => {
     const b = primsBox(flatten(d));
     return ((b.maxX - b.minX) * 1000) / s <= aw && ((b.maxY - b.minY) * 1000) / s <= ah;
   };
-  let drawing: Drawing;
-  let s: number;
-  if (scale === 'auto') {
-    const probe = view.make(100);
-    const b = primsBox(flatten(probe));
-    const est = Math.max(((b.maxX - b.minX) * 1000) / aw, ((b.maxY - b.minY) * 1000) / ah) * 100 / 100;
-    let i = SCALES.findIndex((c) => c >= est * 0.85);
-    if (i < 0) i = SCALES.length - 1;
-    s = SCALES[i];
-    drawing = s === 100 ? probe : view.make(s);
-    while (!fits(drawing, s) && i < SCALES.length - 1) {
-      s = SCALES[++i];
-      drawing = view.make(s);
-    }
-  } else {
-    s = scale;
+  const probe = view.make(100);
+  if (probe.kind === 'schedule') return { s: 100, drawing: probe };
+  const b = primsBox(flatten(probe));
+  const est = Math.max(((b.maxX - b.minX) * 1000) / aw, ((b.maxY - b.minY) * 1000) / ah);
+  let i = SCALES.findIndex((c) => c >= est * 0.85);
+  if (i < 0) i = SCALES.length - 1;
+  let s: number = SCALES[i];
+  let drawing = s === 100 ? probe : view.make(s);
+  while (!fits(drawing, s) && i < SCALES.length - 1) {
+    s = SCALES[++i];
     drawing = view.make(s);
   }
-  const b = primsBox(flatten(drawing));
+  return { s, drawing };
+}
+
+/** Shelf packing in reading order; positions are top-left offsets inside the area. */
+function pack(boxes: { w: number; h: number }[], aw: number, ah: number, gap: number): { pos: Vec2[]; w: number; h: number } | null {
+  const pos: Vec2[] = [];
+  let x = 0, y = 0, rowH = 0, maxW = 0;
+  for (const b of boxes) {
+    if (b.w > aw + 1e-6) return null;
+    if (x > 0 && x + b.w > aw + 1e-6) {
+      y += rowH + gap;
+      x = 0;
+      rowH = 0;
+    }
+    pos.push({ x, y });
+    x += b.w + gap;
+    maxW = Math.max(maxW, x - gap);
+    rowH = Math.max(rowH, b.h);
+  }
+  const h = y + rowH;
+  return h <= ah + 1e-6 ? { pos, w: maxW, h } : null;
+}
+
+const GAP = 15;
+
+function groupTitle(drawings: Drawing[]): string {
+  if (drawings.length === 1) return drawings[0].title;
+  const names: Record<Drawing['kind'], string> = { plan: 'Floor plans', elevation: 'Elevations', section: 'Sections', schedule: 'Schedules' };
+  return [...new Set(drawings.map((d) => names[d.kind]))].join(' & ');
+}
+
+/**
+ * Lays several views out on one sheet at a common scale (so CAD output stays
+ * true to scale). Returns null when they do not fit together.
+ * With 'auto' the scale is the coarsest of each view's own best scale.
+ */
+export function layoutGroup(views: ViewSpec[], size: SheetSize, info: TitleInfo, scale: number | 'auto', number: string, sheetOf: string): Sheet | null {
+  const g = frameGeometry(size);
+  const aw = g.area.x1 - g.area.x0;
+  const ah = g.area.y1 - g.area.y0;
+  let s: number;
+  let drawn: { s: number; drawing: Drawing }[] | null = null;
+  if (scale === 'auto') {
+    drawn = views.map((v) => bestScale(v, aw, ah));
+    const real = drawn.filter((d) => d.drawing.kind !== 'schedule');
+    s = real.length ? Math.max(...real.map((d) => d.s)) : 100;
+  } else s = scale;
+  const drawings = views.map((v, i) => (drawn && drawn[i].s === s ? drawn[i].drawing : v.make(s)));
+  const boxes = drawings.map((d) => {
+    const b = primsBox(flatten(d));
+    return { b, w: ((b.maxX - b.minX) * 1000) / s, h: ((b.maxY - b.minY) * 1000) / s };
+  });
+  let layout = pack(boxes, aw, ah, GAP);
+  if (!layout) {
+    if (views.length > 1) return null;
+    layout = { pos: [{ x: 0, y: 0 }], w: boxes[0].w, h: boxes[0].h }; // a single view always gets its sheet
+  }
   const f = 1000 / s;
-  const cx = (b.minX + b.maxX) / 2;
-  const cy = (b.minY + b.maxY) / 2;
-  const ax = (g.area.x0 + g.area.x1) / 2;
-  const ay = (g.area.y0 + g.area.y1) / 2;
-  const place: Xform = { offset: { x: ax - cx * f, y: ay - cy * f }, rot: 0, sx: f, sy: f };
-  const paper = sheetFrame(size, info, { title: drawing.title, scale: `1:${s}`, number, sheetOf });
-  if (drawing.kind === 'plan') paper.push(...northArrow({ x: g.area.x1 - 14, y: g.area.y1 - 16 }, 8));
-  return { size, width: g.W, height: g.H, number, title: drawing.title, scale: s, view: drawing, place, paper };
+  const ox = g.area.x0 + (aw - layout.w) / 2;
+  const oy = g.area.y1 - (ah - layout.h) / 2;
+  const viewports: Viewport[] = drawings.map((d, i) => {
+    const { b } = boxes[i];
+    const p = layout!.pos[i];
+    // top-left of the box → (ox + p.x, oy - p.y)
+    return { view: d, place: { offset: { x: ox + p.x - b.minX * f, y: oy - p.y - b.maxY * f }, rot: 0, sx: f, sy: f } };
+  });
+  if (views.length === 1) {
+    // Centre a lone view exactly, as before.
+    const { b } = boxes[0];
+    viewports[0].place.offset = { x: (g.area.x0 + g.area.x1) / 2 - ((b.minX + b.maxX) / 2) * f, y: (g.area.y0 + g.area.y1) / 2 - ((b.minY + b.maxY) / 2) * f };
+  }
+  const title = groupTitle(drawings);
+  const onlyTables = drawings.every((d) => d.kind === 'schedule');
+  const paper = sheetFrame(size, info, { title, scale: onlyTables ? '-' : drawings.length > 1 ? `1:${s} (U.N.O.)` : `1:${s}`, number, sheetOf });
+  if (drawings.some((d) => d.kind === 'plan')) paper.push(...northArrow({ x: g.area.x1 - 14, y: g.area.y1 - 16 }, 8));
+  return { size, width: g.W, height: g.H, number, title, scale: s, view: viewports[0].view, place: viewports[0].place, viewports, paper };
+}
+
+/** Lays a view out on a sheet, choosing the largest standard scale that fits. */
+export function layoutSheet(view: ViewSpec, size: SheetSize, info: TitleInfo, scale: number | 'auto', number: string, sheetOf: string): Sheet {
+  return layoutGroup([view], size, info, scale, number, sheetOf)!;
+}
+
+/** Caches a view's drawings per scale (grouping tries many combinations). */
+export function memoView(v: ViewSpec): ViewSpec {
+  const cache = new Map<number, Drawing>();
+  return {
+    ...v,
+    make: (s) => {
+      let d = cache.get(s);
+      if (!d) cache.set(s, (d = v.make(s)));
+      return d;
+    },
+  };
+}
+
+/** Groups views (in order) so each sheet holds as many as fit at a common scale. Pass memoised views. */
+export function groupViews(views: ViewSpec[], size: SheetSize, scale: number | 'auto'): ViewSpec[][] {
+  const info: TitleInfo = { firm: '', project: '', client: '', drawnBy: '', checkedBy: '', revision: '', date: '', prefix: '' };
+  const groups: ViewSpec[][] = [];
+  let cur: ViewSpec[] = [];
+  for (const v of views) {
+    if (cur.length && layoutGroup([...cur, v], size, info, scale, '', '')) cur.push(v);
+    else {
+      if (cur.length) groups.push(cur);
+      cur = [v];
+    }
+  }
+  if (cur.length) groups.push(cur);
+  return groups;
 }
 
 function rect(x0: number, y0: number, x1: number, y1: number, l = L): Prim {
@@ -185,8 +284,7 @@ export function northArrow(c: Vec2, r: number): Prim[] {
 
 /** Sheet contents in paper millimetres, ready for PDF/SVG painting. */
 export function sheetPaperPrims(sheet: Sheet): { view: Prim[]; paper: Prim[] } {
-  const f = sheet.place.sx;
-  const view = flatten(sheet.view).map((p) => toPaper(p, sheet.place, f));
+  const view = sheet.viewports.flatMap((vp) => flatten(vp.view).map((p) => toPaper(p, vp.place, vp.place.sx)));
   return { view, paper: sheet.paper };
 }
 

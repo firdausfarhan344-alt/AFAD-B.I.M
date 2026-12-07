@@ -48,6 +48,7 @@ export const LAYERS: Record<string, LayerDef> = Object.fromEntries(
       ['M-HVAC-DUCT', 4, 'Continuous', 25, 'Ductwork'],
       ['P-PIPE', 6, 'Continuous', 35, 'Piping'],
       ['M-ANNO-TEXT', 4, 'Continuous', 18, 'MEP labels'],
+      ['A-ANNO-SCHD', 7, 'Continuous', 18, 'Schedules on sheets'],
       ['C-TOPO-MAJR', 3, 'Continuous', 25, 'Major contours'],
       ['C-TOPO-MINR', 3, 'Continuous', 13, 'Minor contours'],
       ['C-TOPO-TEXT', 3, 'Continuous', 13, 'Contour labels'],
@@ -82,7 +83,7 @@ export type Prim =
 export interface Drawing {
   id: string;
   title: string;
-  kind: 'plan' | 'elevation' | 'section';
+  kind: 'plan' | 'elevation' | 'section' | 'schedule';
   /** Print scale denominator (100 = 1:100). */
   scale: number;
   prims: Prim[];

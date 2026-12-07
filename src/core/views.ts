@@ -1,7 +1,8 @@
 // Drawing generators: floor plans, elevations and sections, derived from the
 // BIM model. Output is the shared 2D drawing model (drawing.ts).
 
-import { contours, delaunay, padPolygon, terrainOf } from './terrain';
+import { openingTable, roomTable, tableDrawing, type TableData } from './schedview';
+import { clipOutside, contours, delaunay, padPolygon, terrainOf } from './terrain';
 import { fmtLevel, primsBox, textWidth, type Drawing, type Prim } from './drawing';
 import {
   add, bandCorners, dist, dot, footprint, levelElevation, lineIntersection, norm, openingInterval, openingsOf, perp,
@@ -122,14 +123,14 @@ export function planDrawing(project: Project, levelId: string, opts: { scale: nu
   const terrain = terrainOf(project);
   const lowest = [...project.levels].sort((a, b) => a.elevation - b.elevation)[0];
   if (terrain && terrain.visible && lowest?.id === levelId) {
+    const pad = padPolygon(project, terrain.padMargin);
     for (const ct of contours(delaunay(terrain.points), terrain.contourInterval)) {
-      for (const line of ct.lines) {
+      for (const line of pad ? clipOutside(ct.lines, pad) : ct.lines) {
         if (line.length < 2) continue;
         prims.push({ t: 'poly', l: ct.major ? 'C-TOPO-MAJR' : 'C-TOPO-MINR', pts: line });
         if (ct.major) prims.push({ t: 'text', l: 'C-TOPO-TEXT', p: line[Math.floor(line.length / 2)], h: 0.2, s: ct.z.toFixed(2), align: 'c', valign: 'b' });
       }
     }
-    const pad = padPolygon(project, terrain.padMargin);
     if (pad) prims.push({ t: 'poly', l: 'C-PAD', pts: pad, closed: true }, { t: 'text', l: 'C-TOPO-TEXT', p: { x: pad[3].x + 0.3, y: pad[3].y - 0.5 }, h: 0.25, s: `PAD ${fmtLevel(terrain.padLevel)}`, align: 'l', valign: 'b' });
   }
 
@@ -643,6 +644,8 @@ export function availableViews(project: Project): ViewSpec[] {
   }
   for (const d of ['S', 'N', 'E', 'W'] as const) views.push({ id: `elev-${d}`, title: ELEV[d].name, make: (s) => elevationDrawing(project, d, { scale: s }) });
   for (const s of sections) views.push({ id: `sect-${s.id}`, title: `Section ${s.label}-${s.label}`, make: (sc) => sectionDrawing(project, s, { scale: sc }) });
+  const tables: [string, TableData | null][] = [['door', openingTable(project, 'door')], ['window', openingTable(project, 'window')], ['room', roomTable(project)]];
+  for (const [k, t] of tables) if (t) views.push({ id: `sched-${k}`, title: t.title, make: (sc) => tableDrawing(`sched-${k}`, t, sc) });
   return views;
 }
 

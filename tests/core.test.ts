@@ -2,15 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { runChecks } from '../src/core/clash';
 import { makeBeam, makeColumn, makeMep, makeOpening, makeSlab, makeWall } from '../src/core/create';
 import { barSchedule, barsFor, unitMass } from '../src/core/rebar';
-import { contours, delaunay, earthworks, elevationAt, parseSurveyCSV, sampleTerrain } from '../src/core/terrain';
+import { clipOutside, contours, delaunay, earthworks, elevationAt, parseSurveyCSV, sampleTerrain } from '../src/core/terrain';
 import { buildProgramme, cashflow, isoDate, phaseAt, programmeLength, workdayDate } from '../src/core/programme';
 import { emptyProject, generateBuilding } from '../src/core/demo';
 import { fmtLevel, primsBox } from '../src/core/drawing';
-import { defaultTitleInfo, exportDXF } from '../src/core/dxf';
+import { defaultTitleInfo, exportDXF, sheetsToDXF } from '../src/core/dxf';
+import { openingTable } from '../src/core/schedview';
 import { computeOTTV, DEFAULT_OTTV, orientationOf, ottvFor } from '../src/core/ottv';
 import { sheetsToPDF } from '../src/core/pdf';
 import { sheetToSVG } from '../src/core/render';
-import { layoutSheet, sheetPaperPrims } from '../src/core/sheet';
+import { groupViews, layoutGroup, layoutSheet, memoView, sheetPaperPrims } from '../src/core/sheet';
 import { availableViews, defaultSections, nextSectionLabel, planDrawing, sectionDrawing, sectionsOf } from '../src/core/views';
 import { extentsOf, guessUnits, parseDXF, toUnderlay } from '../src/core/dxfimport';
 import { projectWorkbook } from '../src/core/report';
@@ -423,5 +424,51 @@ describe('4D programme', () => {
     // Saturday/Sunday skipped on a 5-day week: 2027-01-08 is a Friday.
     expect(isoDate(workdayDate({ start: '2027-01-08', workdays: 5, productivity: 1 }, 1))).toBe('2027-01-11');
     expect(isoDate(workdayDate({ start: '2027-01-08', workdays: 6, productivity: 1 }, 1))).toBe('2027-01-09');
+  });
+});
+
+describe('multi-view sheets and schedules on sheets', () => {
+  it('packs elevations and schedules together at one scale and exports them', () => {
+    const p = generateBuilding();
+    const views = availableViews(p).map(memoView);
+    expect(views.some((v) => v.id === 'sched-door')).toBe(true);
+    const doors = openingTable(p, 'door')!;
+    expect(Number(doors.footer![doors.header.indexOf('Qty')])).toBe(p.elements.filter((e) => e.kind === 'door').length);
+    const picked = views.filter((v) => v.id.startsWith('elev-') || v.id.startsWith('sched-'));
+    const groups = groupViews(picked, 'A1', 'auto');
+    expect(groups.length).toBeLessThan(picked.length);
+    const info = defaultTitleInfo(p);
+    const sheets = groups.map((g, i) => layoutGroup(g, 'A1', info, 'auto', `A-20${i + 1}`, `${i + 1}/${groups.length}`)!);
+    for (const s of sheets) {
+      // every viewport inside the paper
+      const { view } = sheetPaperPrims(s);
+      const b = primsBox(view);
+      expect(b.minX).toBeGreaterThanOrEqual(0);
+      expect(b.maxX).toBeLessThanOrEqual(s.width);
+      expect(b.minY).toBeGreaterThanOrEqual(0);
+      expect(b.maxY).toBeLessThanOrEqual(s.height);
+      // viewports do not overlap
+      const boxes = s.viewports.map((vp) => {
+        const q = primsBox(sheetPaperPrims({ ...s, viewports: [vp] }).view);
+        return q;
+      });
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], c = boxes[j];
+        expect(a.maxX <= c.minX + 1e-6 || c.maxX <= a.minX + 1e-6 || a.maxY <= c.minY + 1e-6 || c.maxY <= a.minY + 1e-6).toBe(true);
+      }
+    }
+    const multi = sheets.find((s) => s.viewports.length > 1)!;
+    expect(multi).toBeTruthy();
+    const dxf = sheetsToDXF(sheets, { units: 'mm', includeSheets: true });
+    expect(dxf).toMatch(/A-ANNO-SCHD/);
+    const pdf = sheetsToPDF(sheets, { title: 'x' });
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
+});
+
+describe('contour clipping', () => {
+  it('removes the part of a line inside the pad', () => {
+    const out = clipOutside([[{ x: 0, y: 5 }, { x: 10, y: 5 }]], [{ x: 2, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 10 }, { x: 2, y: 10 }]);
+    expect(out).toEqual([[{ x: 0, y: 5 }, { x: 2, y: 5 }], [{ x: 4, y: 5 }, { x: 10, y: 5 }]]);
   });
 });

@@ -162,7 +162,7 @@ export function sheetsToDXF(sheets: Sheet[], opts: DxfOptions): string {
 
   // Block definitions (shared by every view; names encode their geometry)
   const blockDefs = new Map<string, Prim[]>();
-  for (const s of sheets) for (const [name, prims] of Object.entries(s.view.blocks)) blockDefs.set(name, prims);
+  for (const s of sheets) for (const vp of s.viewports) for (const [name, prims] of Object.entries(vp.view.blocks)) blockDefs.set(name, prims);
   for (const [name, prims] of blockDefs) {
     const blk = dxf.addBlock(name);
     for (const p of prims) emit(blk, p, 1, 100);
@@ -172,15 +172,15 @@ export function sheetsToDXF(sheets: Sheet[], opts: DxfOptions): string {
   let cursor = 0;
   let maxY = 0;
   for (const s of sheets) {
+    // Model space at 1:1; paper mm map to model via 1/f, with this sheet's
+    // bottom-left at (cursor, 0). Every viewport shares the sheet scale.
     const f = s.place.sx;
-    const m0 = { x: -s.place.offset.x / f, y: -s.place.offset.y / f };
-    const shift = { x: cursor - m0.x, y: -m0.y };
     const lt = (s.scale * U) / 1000;
-    for (const p of s.view.prims) emit(dxf, mapPrim(p, 1, shift), lt, s.scale);
-    if (opts.includeSheets) {
-      const toModel = { x: shift.x - s.place.offset.x / f, y: shift.y - s.place.offset.y / f };
-      for (const p of s.paper) emit(dxf, mapPrim(p, 1 / f, toModel), lt, s.scale);
+    for (const vp of s.viewports) {
+      const shift = { x: cursor + vp.place.offset.x / f, y: vp.place.offset.y / f };
+      for (const p of vp.view.prims) emit(dxf, mapPrim(p, 1, shift), lt, s.scale);
     }
+    if (opts.includeSheets) for (const p of s.paper) emit(dxf, mapPrim(p, 1 / f, { x: cursor, y: 0 }), lt, s.scale);
     const w = s.width / f;
     cursor += w * 1.06;
     maxY = Math.max(maxY, s.height / f);
