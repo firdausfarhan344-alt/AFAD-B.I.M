@@ -25,7 +25,7 @@ const [appDir] = await packager({
   appVersion: pkg.version,
   appCopyright: 'AFAD BIM',
   win32metadata: { CompanyName: 'AFAD', FileDescription: 'AFAD BIM', ProductName: 'AFAD BIM', InternalName: 'AFAD BIM' },
-  ignore: [/^\/(src|tests|scripts|build|public|release|node_modules|\.git|\.claude)(\/|$)/, /^\/(index\.html|tsconfig\.json|vite\.config\.ts|README\.md|package-lock\.json|\.gitignore)$/],
+  ignore: [/^\/(src|tests|scripts|build|public|release|drawings-out|node_modules|\.git|\.claude)(\/|$)/, /^\/(index\.html|tsconfig\.json|vite\.config\.ts|README\.md|package-lock\.json|\.gitignore)$/],
   prune: true,
 });
 
