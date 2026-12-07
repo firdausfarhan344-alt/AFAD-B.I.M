@@ -21,6 +21,7 @@ export const DEFAULT_MATERIALS: Record<string, Material> = {
   gypsum: { id: 'gypsum', name: 'Gypsum board partition', color: '#e6e1d3', unit: 'm2', rate: 60 },
   glass: { id: 'glass', name: 'Glazed curtain wall', color: '#7fb6d8', unit: 'm2', rate: 650 },
   steel: { id: 'steel', name: 'Structural steel S355', color: '#5d6d7e', unit: 'kg', rate: 8.5, density: 7850 },
+  rebar: { id: 'rebar', name: 'High yield bar reinforcement B500B', color: '#8a4b3b', unit: 'kg', rate: 4.6 },
   timber: { id: 'timber', name: 'Glulam timber', color: '#b08350', unit: 'm3', rate: 3200 },
 };
 

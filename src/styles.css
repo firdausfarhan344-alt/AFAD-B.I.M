@@ -1080,3 +1080,30 @@ table.sched tr.warn td {
   height: 20px;
   font-size: 11px;
 }
+
+/* ---------- 4D Gantt ---------- */
+table.gantt th.gantt-col,
+table.gantt td.gantt-col {
+  width: 45%;
+  min-width: 260px;
+  padding: 0 10px;
+}
+.gantt-track {
+  position: relative;
+  height: 14px;
+}
+.gantt-bar {
+  position: absolute;
+  top: 2px;
+  height: 10px;
+  border-radius: 3px;
+  opacity: 0.9;
+}
+.gantt-today {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--danger);
+}

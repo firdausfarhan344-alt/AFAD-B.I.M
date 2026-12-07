@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { systemColor } from '../core/families';
 import { levelElevation, openingsOf, wallLength, wallPieces } from '../core/geometry';
 import type { Store } from '../core/store';
+import { contours, delaunay, padPolygon, terrainOf } from '../core/terrain';
 import type { Element, Project, Wall } from '../core/types';
 
 /** Plan (x, y) + elevation z → Three.js (x, z, -y), Y up. */
@@ -188,6 +189,7 @@ export class Viewer3D {
       this.model.add(obj);
     }
     if (this.opts.grids) this.buildGrids(P);
+    const hasTerrain = this.buildTerrain(P);
 
     const box = new THREE.Box3().setFromObject(this.model);
     if (box.isEmpty()) box.set(new THREE.Vector3(-10, 0, -10), new THREE.Vector3(10, 3, 10));
@@ -197,6 +199,7 @@ export class Viewer3D {
     const r = Math.max(size.x, size.y, size.z, 10);
     this.ground.scale.set(r * 6, r * 6, 1);
     this.ground.position.set(c.x, box.min.y - 0.001, c.z);
+    this.ground.visible = !hasTerrain;
     this.sun.position.set(c.x + r * 0.8, c.y + r * 1.4, c.z + r * 0.6);
     this.sun.target.position.copy(c);
     const sc = this.sun.shadow.camera;
@@ -310,6 +313,54 @@ export class Viewer3D {
       }
     }
     return g;
+  }
+
+  /** Existing ground as a coloured TIN with contours, plus the building pad. */
+  private buildTerrain(P: Project): boolean {
+    const t = terrainOf(P);
+    if (!t || !t.visible) return false;
+    const tin = delaunay(t.points);
+    if (!tin.tris.length) return false;
+    const zs = tin.pts.map((p) => p.z);
+    const lo = Math.min(...zs), hi = Math.max(...zs);
+    const pos: number[] = [];
+    const col: number[] = [];
+    const cLo = new THREE.Color('#6d8f4e'), cHi = new THREE.Color('#b59a68'), c = new THREE.Color();
+    for (const tri of tin.tris) {
+      for (const i of tri) {
+        const p = tin.pts[i];
+        const v = T(p.x, p.y, p.z);
+        pos.push(v.x, v.y, v.z);
+        c.copy(cLo).lerp(cHi, hi > lo ? (p.z - lo) / (hi - lo) : 0);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide, transparent: true, opacity: 0.92, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    mesh.receiveShadow = true;
+    this.helpers.add(mesh);
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x3d4a2c, transparent: true, opacity: 0.55 });
+    for (const ct of contours(tin, t.contourInterval)) {
+      for (const line of ct.lines) {
+        // The TIN is planar per triangle, so lifting by a few mm keeps lines visible.
+        const g = new THREE.BufferGeometry().setFromPoints(line.map((p) => T(p.x, p.y, ct.z + 0.02)));
+        this.helpers.add(new THREE.Line(g, lineMat));
+      }
+    }
+    const pad = padPolygon(P, t.padMargin);
+    if (pad) {
+      const shape = new THREE.Shape(pad.map((p) => new THREE.Vector2(p.x, p.y)));
+      const pg = new THREE.ShapeGeometry(shape);
+      pg.rotateX(-Math.PI / 2);
+      const pm = new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ color: 0xcfc6b4, roughness: 1, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+      pm.position.y = t.padLevel;
+      pm.receiveShadow = true;
+      this.helpers.add(pm);
+    }
+    return true;
   }
 
   private buildGrids(P: Project): void {

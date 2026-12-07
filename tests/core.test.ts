@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { runChecks } from '../src/core/clash';
-import { makeBeam, makeColumn, makeMep, makeOpening, makeWall } from '../src/core/create';
+import { makeBeam, makeColumn, makeMep, makeOpening, makeSlab, makeWall } from '../src/core/create';
+import { barSchedule, barsFor, unitMass } from '../src/core/rebar';
+import { contours, delaunay, earthworks, elevationAt, parseSurveyCSV, sampleTerrain } from '../src/core/terrain';
+import { buildProgramme, cashflow, isoDate, phaseAt, programmeLength, workdayDate } from '../src/core/programme';
 import { emptyProject, generateBuilding } from '../src/core/demo';
 import { fmtLevel, primsBox } from '../src/core/drawing';
 import { defaultTitleInfo, exportDXF } from '../src/core/dxf';
@@ -331,5 +334,94 @@ describe('MEP', () => {
     const plan = planDrawing(p, p.levels[0].id, { scale: 100 });
     expect(plan.prims.some((q) => q.l === 'M-HVAC-DUCT')).toBe(true);
     expect(plan.prims.some((q) => q.l === 'P-PIPE')).toBe(true);
+  });
+});
+
+describe('rebar / BBS', () => {
+  it('uses BS 8666 unit mass and shape code 51 link length', () => {
+    expect(unitMass(10)).toBeCloseTo(0.617, 3);
+    expect(unitMass(20)).toBeCloseTo(2.466, 3);
+    const p = emptyProject();
+    const col = makeColumn(p.levels[0], 'col-rc-400', { x: 0, y: 0 });
+    col.height = 3;
+    p.elements.push(col);
+    const rows = barsFor(col, p);
+    const main = rows.find((r) => r.shape === '00')!;
+    const link = rows.find((r) => r.shape === '51')!;
+    expect(main.each).toBe(8); // 4 corners + one per face
+    expect(main.length).toBe(3800); // 3000 + 40 × 20 lap
+    expect(link.A).toBe(320);
+    expect(link.length).toBe(1500); // 2(320+320) + 20×10 = 1480 → 1500
+    expect(link.each).toBe(15);
+  });
+
+  it('schedules the demo building and prices reinforcement in the BOQ', () => {
+    const p = generateBuilding();
+    const rows = barSchedule(p);
+    expect(rows.length).toBeGreaterThan(50);
+    expect(rows.every((r) => r.length % 25 === 0 && r.length <= 12000)).toBe(true);
+    const kg = rows.reduce((s, r) => s + r.weight, 0);
+    const conc = p.elements.filter((e) => e.kind === 'column' || e.kind === 'beam' || e.kind === 'slab').reduce((s, e) => s + (quantities(e, p).volume ?? 0), 0);
+    const intensity = kg / conc;
+    expect(intensity).toBeGreaterThan(40);
+    expect(intensity).toBeLessThan(250);
+    const d = boq(p).filter((l) => l.code.startsWith('D.'));
+    expect(d.reduce((s, l) => s + l.qty, 0)).toBeCloseTo(kg, 3);
+  });
+});
+
+describe('terrain', () => {
+  const plane = () => {
+    const pts = [];
+    for (let x = 0; x <= 10; x += 2) for (let y = 0; y <= 10; y += 2) pts.push({ x, y, z: 0.1 * x + 0.2 * y });
+    return pts;
+  };
+  it('triangulates and interpolates a plane exactly', () => {
+    const tin = delaunay(plane());
+    expect(tin.tris.length).toBe(2 * 25);
+    expect(elevationAt(tin, { x: 3.3, y: 7.1 })).toBeCloseTo(0.33 + 1.42, 9);
+    expect(elevationAt(tin, { x: 30, y: 7 })).toBeNull();
+    const cs = contours(tin, 0.5);
+    const c1 = cs.find((c) => Math.abs(c.z - 1) < 1e-9)!;
+    expect(c1.lines.length).toBe(1);
+    for (const p of c1.lines[0]) expect(0.1 * p.x + 0.2 * p.y).toBeCloseTo(1, 9);
+  });
+
+  it('computes cut and fill against the pad', () => {
+    const p = emptyProject();
+    p.elements.push(makeSlab(p.levels[0], 'slab-rc-200', [{ x: 2, y: 2 }, { x: 8, y: 2 }, { x: 8, y: 8 }, { x: 2, y: 8 }]));
+    p.terrain = { points: plane().map((q) => ({ ...q, z: 1 })), padLevel: 0, padMargin: 1, contourInterval: 0.5, visible: true };
+    const ew = earthworks(p)!;
+    expect(ew.area).toBeCloseTo(64, 6);
+    expect(ew.cut).toBeCloseTo(64, 6);
+    expect(ew.fill).toBeCloseTo(0, 9);
+    expect(parseSurveyCSV('id,x,y,z\nP1,1,2,3\n4;5;6\n7 8 9')).toEqual([{ x: 1, y: 2, z: 3 }, { x: 4, y: 5, z: 6 }, { x: 7, y: 8, z: 9 }]);
+    expect(parseSurveyCSV('1,10,20,30')).toEqual([{ x: 10, y: 20, z: 30 }]);
+    const s = sampleTerrain(generateBuilding());
+    expect(s.points.length).toBeGreaterThan(50);
+  });
+});
+
+describe('4D programme', () => {
+  it('sequences structure level by level and fit-out after it', () => {
+    const p = generateBuilding();
+    const tasks = buildProgramme(p);
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const [l1, l2] = [...p.levels].sort((a, b) => a.elevation - b.elevation);
+    const end = (id: string) => byId.get(id)!.start + byId.get(id)!.duration;
+    expect(byId.get(`slab:${l2.id}`)!.start).toBeGreaterThanOrEqual(end(`beams:${l1.id}`));
+    expect(byId.get(`walls:${l1.id}`)!.start).toBeGreaterThanOrEqual(end(`slab:${l2.id}`));
+    const n = programmeLength(tasks);
+    const done = phaseAt(tasks, n);
+    const scheduled = new Set(tasks.flatMap((t) => t.ids));
+    expect([...done.values()].every((v) => v === 'done')).toBe(true);
+    expect(done.size).toBe(scheduled.size);
+    expect(phaseAt(tasks, 0).size).toBeLessThan(done.size);
+    const cf = cashflow(tasks);
+    const boqTotal = boq(p).reduce((s, l) => s + l.amount, 0);
+    expect(cf[cf.length - 1]).toBeCloseTo(boqTotal, 0);
+    // Saturday/Sunday skipped on a 5-day week: 2027-01-08 is a Friday.
+    expect(isoDate(workdayDate({ start: '2027-01-08', workdays: 5, productivity: 1 }, 1))).toBe('2027-01-11');
+    expect(isoDate(workdayDate({ start: '2027-01-08', workdays: 6, productivity: 1 }, 1))).toBe('2027-01-09');
   });
 });

@@ -342,7 +342,7 @@ $('themeBtn').addEventListener('click', () => {
 mountRibbon($('ribbon'), store, plan, actions);
 const browser = mountBrowser($('browser'), store, { focus, setMode, exportBCF: (issues) => file.exportBCF(issues) });
 mountProperties($('props'), store);
-const schedules = mountSchedules($('schedulePanel'), store, { focus });
+const schedules = mountSchedules($('schedulePanel'), store, { focus, phase: (m) => viewer.setPhase(m) });
 schedules.toggle(false);
 
 // plan overlay tools

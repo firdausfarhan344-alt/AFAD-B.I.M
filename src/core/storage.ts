@@ -25,6 +25,9 @@ export function parseProject(text: string): Project {
     ...(p.ottv ? { ottv: p.ottv } : {}),
     ...(Array.isArray(p.sections) ? { sections: p.sections } : {}),
     ...(Array.isArray(p.underlays) ? { underlays: p.underlays } : {}),
+    ...(p.rebar ? { rebar: p.rebar } : {}),
+    ...(p.terrain && Array.isArray(p.terrain.points) ? { terrain: p.terrain } : {}),
+    ...(p.programme ? { programme: p.programme } : {}),
   };
 }
 

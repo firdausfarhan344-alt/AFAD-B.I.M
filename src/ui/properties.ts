@@ -44,7 +44,7 @@ const pt = (key: 'a' | 'b' | 'pos', axis: 'x' | 'y', label: string): Field => ({
 export function mountProperties(root: HTMLElement, store: Store): void {
   const materialField = (): Field => ({
     label: 'Material', type: 'select',
-    options: () => Object.values(store.project.materials).map((m) => [m.id, m.name]),
+    options: () => Object.values(store.project.materials).filter((m) => m.id !== 'rebar').map((m) => [m.id, m.name]),
     get: (el) => (el as unknown as { material: string }).material,
     set: (el, v) => {
       (el as unknown as { material: string }).material = String(v);

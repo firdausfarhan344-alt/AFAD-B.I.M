@@ -1,5 +1,6 @@
 // Schedules / quantities panel with a 5D bill of quantities (cost) tab.
 
+import { bbsCsv, bbsTab, programmeCsv, programmeTab, siteCsv, siteTab, type TabHooks } from './extraTabs';
 import { polygonArea } from '../core/geometry';
 import { computeOTTV, DEFAULT_OTTV } from '../core/ottv';
 import { boq, schedule, toCSV } from '../core/quantities';
@@ -10,31 +11,45 @@ import type { Kind, OttvSettings } from '../core/types';
 import { debounce, fmt, h } from './dom';
 import { ICONS } from './icons';
 
-type Tab = Kind | 'boq' | 'ottv';
+type Tab = Kind | 'boq' | 'ottv' | 'bbs' | 'site' | '4d';
 const TABS: [Tab, string][] = [
   ['wall', 'Walls'], ['door', 'Doors'], ['window', 'Windows'], ['room', 'Rooms'], ['slab', 'Floors'],
-  ['column', 'Columns'], ['beam', 'Beams'], ['mep', 'Duct/Pipe'], ['boq', '5D · Cost (BOQ)'], ['ottv', 'OTTV · MS 1525'],
+  ['column', 'Columns'], ['beam', 'Beams'], ['mep', 'Duct/Pipe'], ['boq', '5D · Cost (BOQ)'], ['bbs', 'Rebar · BBS'], ['site', 'Site · Terrain'], ['4d', '4D · Programme'], ['ottv', 'OTTV · MS 1525'],
 ];
 
 export function exportXLSX(store: Store): void {
   download(`${safeName(store.project.name)}_Schedules.xlsx`, projectWorkbook(store.project, { author: store.project.meta?.drawnBy }), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
-export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(id: string): void }): { toggle(open?: boolean): void } {
+export function mountSchedules(root: HTMLElement, store: Store, hooks: TabHooks): { toggle(open?: boolean): void } {
   let tab: Tab = 'boq';
+  const play = { day: 0, live: false, timer: 0 };
+  const leave4d = () => {
+    if (play.timer) clearInterval(play.timer);
+    play.timer = 0;
+    if (play.live) hooks.phase(null);
+    play.live = false;
+  };
 
   const render = () => {
     const scroll = root.querySelector('.sched-body')?.scrollTop ?? 0;
     root.replaceChildren();
     const head = h('div', { class: 'sched-head' },
       h('button', { class: 'btn icon ghost', title: 'Show/hide schedules', onclick: () => toggle(), html: ICONS.table }),
-      h('div', { class: 'tabs' }, ...TABS.map(([t, label]) => h('button', { class: t === tab ? 'on' : '', onclick: () => { tab = t; toggle(true); render(); } }, label))),
+      h('div', { class: 'tabs' }, ...TABS.map(([t, label]) => h('button', { class: t === tab ? 'on' : '', onclick: () => { if (tab === '4d' && t !== '4d') leave4d(); tab = t; toggle(true); render(); } }, label))),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: exportCSV, title: 'This tab as CSV' }, 'Export CSV'),
       h('button', { class: 'btn small', onclick: () => exportXLSX(store), title: 'Summary, 5D BOQ (with formulas), all schedules and OTTV in one Excel workbook' }, 'Export Excel'),
     );
     const body = h('div', { class: 'sched-body' });
-    body.append(tab === 'boq' ? boqTable() : tab === 'ottv' ? ottvTable() : scheduleTable(tab));
+    body.append(
+      tab === 'boq' ? boqTable()
+        : tab === 'ottv' ? ottvTable()
+          : tab === 'bbs' ? bbsTab(store, hooks)
+            : tab === 'site' ? siteTab(store)
+              : tab === '4d' ? programmeTab(store, hooks, play)
+                : scheduleTable(tab),
+    );
     root.append(head, body);
     body.scrollTop = scroll;
   };
@@ -139,6 +154,11 @@ export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(i
       download(`${name}_OTTV.csv`, toCSV(['Facade', 'Walls', 'Wall area m2', 'Glazing m2', 'WWR', 'CF', 'OTTV W/m2'],
         [...r.rows.map((x) => [x.orientation, x.walls, x.gross.toFixed(2), x.glazing.toFixed(2), x.wwr.toFixed(3), x.cf, x.ottv.toFixed(2)]),
           ['Building', r.facade.length, r.gross.toFixed(2), r.glazing.toFixed(2), r.wwr.toFixed(3), '', r.ottv.toFixed(2)]]), 'text/csv');
+      return;
+    }
+    if (tab === 'bbs' || tab === 'site' || tab === '4d') {
+      const t = tab === 'bbs' ? bbsCsv(store) : tab === 'site' ? siteCsv(store) : programmeCsv(store);
+      download(`${name}_${tab === 'bbs' ? 'BBS' : tab === 'site' ? 'survey_points' : '4D_programme'}.csv`, toCSV(t.header, t.rows), 'text/csv');
       return;
     }
     if (tab === 'boq') {

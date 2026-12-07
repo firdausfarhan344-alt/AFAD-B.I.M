@@ -1,6 +1,7 @@
 // Drawing generators: floor plans, elevations and sections, derived from the
 // BIM model. Output is the shared 2D drawing model (drawing.ts).
 
+import { contours, delaunay, padPolygon, terrainOf } from './terrain';
 import { fmtLevel, primsBox, textWidth, type Drawing, type Prim } from './drawing';
 import {
   add, bandCorners, dist, dot, footprint, levelElevation, lineIntersection, norm, openingInterval, openingsOf, perp,
@@ -115,6 +116,21 @@ export function planDrawing(project: Project, levelId: string, opts: { scale: nu
     if (el.kind !== 'beam') continue;
     const fp = footprint(el, project)!;
     prims.push({ t: 'line', l: 'S-BEAM', a: fp[0], b: fp[1] }, { t: 'line', l: 'S-BEAM', a: fp[2], b: fp[3] });
+  }
+
+  // Site: contours and the building pad on the lowest level
+  const terrain = terrainOf(project);
+  const lowest = [...project.levels].sort((a, b) => a.elevation - b.elevation)[0];
+  if (terrain && terrain.visible && lowest?.id === levelId) {
+    for (const ct of contours(delaunay(terrain.points), terrain.contourInterval)) {
+      for (const line of ct.lines) {
+        if (line.length < 2) continue;
+        prims.push({ t: 'poly', l: ct.major ? 'C-TOPO-MAJR' : 'C-TOPO-MINR', pts: line });
+        if (ct.major) prims.push({ t: 'text', l: 'C-TOPO-TEXT', p: line[Math.floor(line.length / 2)], h: 0.2, s: ct.z.toFixed(2), align: 'c', valign: 'b' });
+      }
+    }
+    const pad = padPolygon(project, terrain.padMargin);
+    if (pad) prims.push({ t: 'poly', l: 'C-PAD', pts: pad, closed: true }, { t: 'text', l: 'C-TOPO-TEXT', p: { x: pad[3].x + 0.3, y: pad[3].y - 0.5 }, h: 0.25, s: `PAD ${fmtLevel(terrain.padLevel)}`, align: 'l', valign: 'b' });
   }
 
   // MEP: ducts as double lines, pipes as single centre lines, with size labels

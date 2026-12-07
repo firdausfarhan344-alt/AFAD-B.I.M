@@ -156,6 +156,64 @@ export interface Project {
   sections?: SectionLine[];
   /** Imported CAD drawings shown under a level's plan for tracing. */
   underlays?: Underlay[];
+  /** Default reinforcement detailing rules for the bar bending schedule. */
+  rebar?: Partial<RebarSettings>;
+  /** Survey points and the building pad for cut/fill. */
+  terrain?: Terrain;
+  /** 4D construction programme settings. */
+  programme?: Partial<ProgrammeSettings>;
+}
+
+export interface RebarSettings {
+  /** Nominal cover (m). */
+  coverColumn: number;
+  coverBeam: number;
+  coverSlab: number;
+  /** Column main bar diameter (mm) and minimum count; more bars are added on long faces. */
+  colBar: number;
+  colMinBars: number;
+  colLink: number;
+  colLinkSpacing: number;
+  beamTop: number;
+  beamTopN: number;
+  beamBot: number;
+  beamBotN: number;
+  beamLink: number;
+  beamLinkSpacing: number;
+  slabBar: number;
+  slabSpacing: number;
+  slabTopBar: number;
+  slabTopSpacing: number;
+  /** Lap length in bar diameters. */
+  lapFactor: number;
+  /** Longest stock bar (m). */
+  stockLength: number;
+}
+
+export interface TerrainPoint {
+  x: number;
+  y: number;
+  /** Elevation relative to the project datum (m). */
+  z: number;
+}
+
+export interface Terrain {
+  points: TerrainPoint[];
+  /** Formation (pad) level relative to the datum. */
+  padLevel: number;
+  /** Pad extends this far past the building footprint (m). */
+  padMargin: number;
+  contourInterval: number;
+  visible: boolean;
+}
+
+export interface ProgrammeSettings {
+  /** ISO date (yyyy-mm-dd) of the first working day. */
+  start: string;
+  /** Working days per week (5 or 6). */
+  workdays: number;
+  /** Productivity multiplier: >1 = faster crews. */
+  productivity: number;
 }
 
 export interface SectionLine {

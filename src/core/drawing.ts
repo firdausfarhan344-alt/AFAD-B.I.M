@@ -48,6 +48,10 @@ export const LAYERS: Record<string, LayerDef> = Object.fromEntries(
       ['M-HVAC-DUCT', 4, 'Continuous', 25, 'Ductwork'],
       ['P-PIPE', 6, 'Continuous', 35, 'Piping'],
       ['M-ANNO-TEXT', 4, 'Continuous', 18, 'MEP labels'],
+      ['C-TOPO-MAJR', 3, 'Continuous', 25, 'Major contours'],
+      ['C-TOPO-MINR', 3, 'Continuous', 13, 'Minor contours'],
+      ['C-TOPO-TEXT', 3, 'Continuous', 13, 'Contour labels'],
+      ['C-PAD', 30, 'DASHED', 25, 'Building pad'],
     ] as const
   ).map(([name, aci, linetype, lw, description]) => [name, { name, aci, linetype, lw, description }]),
 );

@@ -1,5 +1,6 @@
 // Quantity take-off, schedules and the 5D bill of quantities.
 
+import { barSchedule, rebarSummary } from './rebar';
 import { familyById, KIND_LABEL } from './families';
 import { openingsOf, polygonArea, polygonPerimeter, wallLength } from './geometry';
 import type { Element, Kind, Project, Wall } from './types';
@@ -197,6 +198,14 @@ export function boq(project: Project): BoqLine[] {
     const fam = familyById(id);
     const rate = project.familyRates[id] ?? fam?.cost ?? 0;
     lines.push({ code: `C.${n++}`, description: `MEP ${fam?.category ?? ''}: ${fam?.name.replace(/^[^:]*:\s*/, '') ?? id}`, unit: 'm', qty, rate, amount: qty * rate, rateKey: { kind: 'family', id } });
+  }
+  // Reinforcement from the bar bending schedule, per bar size.
+  const rebar = project.materials.rebar;
+  if (rebar) {
+    n = 1;
+    for (const t of rebarSummary(barSchedule(project))) {
+      lines.push({ code: `D.${n++}`, description: `${rebar.name}: H${t.dia} (per BBS)`, unit: 'kg', qty: t.weight, rate: rebar.rate, amount: t.weight * rebar.rate, rateKey: { kind: 'material', id: 'rebar' } });
+    }
   }
   return lines;
 }

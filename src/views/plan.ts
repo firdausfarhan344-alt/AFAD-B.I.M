@@ -12,7 +12,8 @@ import {
 import { extentsOf } from '../core/dxfimport';
 import { uid, type Store } from '../core/store';
 import { nextSectionLabel, sectionsOf } from '../core/views';
-import type { Element, Grid, Opening, Underlay, Vec2, Wall } from '../core/types';
+import { contours, delaunay, padPolygon, terrainOf, type Contour } from '../core/terrain';
+import type { Element, Grid, Opening, Terrain, Underlay, Vec2, Wall } from '../core/types';
 
 type SnapKind = 'end' | 'mid' | 'center' | 'int' | 'vertex' | 'step';
 interface Snap {
@@ -343,6 +344,58 @@ export class PlanView {
       }
     }
     return out;
+  }
+
+  private contourCache = new WeakMap<Terrain, { key: string; cs: Contour[] }>();
+
+  /** Contours and the building pad, on the lowest level only. */
+  private drawTerrain(): void {
+    const P = this.store.project;
+    const t = terrainOf(P);
+    const raw = P.terrain;
+    if (!t || !raw || !t.visible) return;
+    const lowest = [...P.levels].sort((a, b) => a.elevation - b.elevation)[0];
+    if (lowest?.id !== this.store.activeLevelId) return;
+    const key = `${t.contourInterval}`;
+    let c = this.contourCache.get(raw);
+    if (!c || c.key !== key) {
+      c = { key, cs: contours(delaunay(t.points), t.contourInterval) };
+      this.contourCache.set(raw, c);
+    }
+    const { ctx } = this;
+    ctx.save();
+    for (const ct of c.cs) {
+      ctx.strokeStyle = ct.major ? 'rgba(120,150,80,0.85)' : 'rgba(120,150,80,0.45)';
+      ctx.lineWidth = ct.major ? 1.4 : 0.8;
+      for (const line of ct.lines) {
+        ctx.beginPath();
+        line.forEach((p, i) => {
+          const q = this.toScreen(p);
+          if (i) ctx.lineTo(q.x, q.y);
+          else ctx.moveTo(q.x, q.y);
+        });
+        ctx.stroke();
+      }
+      if (ct.major || this.scale > 25) {
+        ctx.fillStyle = 'rgba(110,140,70,0.95)';
+        ctx.font = '10px system-ui, sans-serif';
+        for (const line of ct.lines) {
+          const p = line[Math.floor(line.length / 2)];
+          const q = this.toScreen(p);
+          ctx.fillText(ct.z.toFixed(2), q.x + 2, q.y - 2);
+        }
+      }
+    }
+    const pad = padPolygon(P, t.padMargin);
+    if (pad) {
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(181,140,70,0.9)';
+      ctx.lineWidth = 1.2;
+      this.pathPoly(pad);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   private drawUnderlays(C: ReturnType<PlanView['colors']>): void {
@@ -741,6 +794,7 @@ export class PlanView {
     const onLevel = P.elements.filter((e) => e.levelId === lvlId);
 
     this.drawUnderlays(C);
+    this.drawTerrain();
 
     // Underlay: level below, faint.
     if (this.opts.underlay) {
