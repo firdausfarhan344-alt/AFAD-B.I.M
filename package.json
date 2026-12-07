@@ -1,6 +1,6 @@
 {
   "name": "afad-bim",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "AFAD BIM \u2014 a browser-based BIM authoring tool inspired by Revit and aec-studio",
   "scripts": {
     "dev": "vite",
