@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { runChecks } from '../src/core/clash';
 import { makeColumn, makeOpening, makeWall } from '../src/core/create';
 import { emptyProject, generateBuilding } from '../src/core/demo';
-import { exportDXF } from '../src/core/dxf';
+import { fmtLevel, primsBox } from '../src/core/drawing';
+import { defaultTitleInfo, exportDXF } from '../src/core/dxf';
+import { sheetsToPDF } from '../src/core/pdf';
+import { sheetToSVG } from '../src/core/render';
+import { layoutSheet, sheetPaperPrims } from '../src/core/sheet';
+import { availableViews, defaultSections, sectionDrawing } from '../src/core/views';
 import { convexOverlap, polygonArea, rectCorners, wallPieces } from '../src/core/geometry';
 import { exportIFC, ifcGuid } from '../src/core/ifc';
 import { boq, quantities, schedule } from '../src/core/quantities';
@@ -85,10 +90,54 @@ describe('exchange', () => {
     expect(ifcGuid()).toMatch(/^[0-3][0-9A-Za-z_$]{21}$/);
   });
 
-  it('writes DXF entities for a level', () => {
+  it('writes a DXF plan with units, layers, blocks, hatches and dimensions', () => {
     const p = generateBuilding({ storeys: 1 });
     const dxf = exportDXF(p, p.levels[0].id);
-    expect(dxf).toContain('A-WALL');
+    const pairs = dxf.split(/\r?\n/);
+    const header = (name: string) => pairs[pairs.indexOf(name) + 2]?.trim();
+    expect(header('$INSUNITS')).toBe('4');
+    expect(header('$MEASUREMENT')).toBe('1');
+    for (const s of ['A-WALL', 'S-GRID', 'A-ANNO-TTLB', 'LWPOLYLINE', 'HATCH', 'INSERT', 'DIMENSION', 'ARC', 'DOOR-SGL-']) expect(dxf).toContain(s);
+    expect(dxf).toMatch(/\n\*D1\r?\n/);
     expect(dxf.trim().endsWith('EOF')).toBe(true);
+  });
+});
+
+describe('drawings', () => {
+  const p = generateBuilding();
+  const views = availableViews(p);
+
+  it('offers plans, four elevations and two sections', () => {
+    expect(views.filter((v) => v.id.startsWith('elev-'))).toHaveLength(4);
+    expect(views.filter((v) => v.id.startsWith('sect-'))).toHaveLength(2);
+    expect(views.filter((v) => v.id.startsWith('plan-')).length).toBeGreaterThanOrEqual(p.levels.length - 1);
+  });
+
+  it('cuts walls and slabs in section', () => {
+    const d = sectionDrawing(p, defaultSections(p)[0], { scale: 100 });
+    expect(d.prims.some((x) => x.l === 'A-SECT-PATT' && x.t === 'hatch')).toBe(true);
+    expect(d.prims.some((x) => x.l === 'A-SECT-CUT')).toBe(true);
+  });
+
+  it('lays sheets out at a scale that fits', () => {
+    const s = layoutSheet(views[0], 'A3', defaultTitleInfo(p), 'auto', 'A-101', '1/1');
+    const b = primsBox(sheetPaperPrims(s).view);
+    expect(b.minX).toBeGreaterThan(0);
+    expect(b.maxX).toBeLessThan(420);
+    expect(b.maxY).toBeLessThan(297);
+  });
+
+  it('writes a multi-page PDF and SVG', () => {
+    const sheets = views.slice(0, 3).map((v, i) => layoutSheet(v, 'A3', defaultTitleInfo(p), 'auto', `A-${i}`, `${i + 1}/3`));
+    const pdf = new TextDecoder('latin1').decode(sheetsToPDF(sheets, { title: 'T' }));
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdf.match(/\/Type \/Page /g)).toHaveLength(3);
+    const xref = Number(pdf.match(/startxref\n(\d+)/)![1]);
+    expect(pdf.slice(xref, xref + 4)).toBe('xref');
+    expect(sheetToSVG(sheets[0])).toContain('<svg');
+  });
+
+  it('formats levels with an ASCII sign', () => {
+    expect(fmtLevel(-1.5)).toBe('-1.500');
   });
 });

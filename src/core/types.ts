@@ -131,6 +131,32 @@ export interface Project {
   materials: Record<string, Material>;
   /** Unit-cost overrides for counted families (doors, windows). */
   familyRates: Record<string, number>;
+  /** Title-block and publishing details. */
+  meta?: ProjectMeta;
+  /** OTTV envelope settings (MS 1525). */
+  ottv?: Partial<OttvSettings>;
+}
+
+export interface ProjectMeta {
+  firm?: string;
+  client?: string;
+  drawnBy?: string;
+  checkedBy?: string;
+  revision?: string;
+  prefix?: string;
+}
+
+export interface OttvSettings {
+  /** Opaque wall U-value W/m²K. */
+  uWall: number;
+  /** Fenestration U-value W/m²K. */
+  uGlass: number;
+  /** Shading coefficient of glass × external shading. */
+  sc: number;
+  /** Solar absorptivity of wall surface. */
+  alpha: number;
+  /** Building rotation: degrees from plan +Y to true north (clockwise). */
+  northDeg: number;
 }
 
 export type ToolId = 'select' | 'measure' | Kind;

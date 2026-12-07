@@ -47,8 +47,8 @@ export function clearAutosave(): void {
   localStorage.removeItem(AUTOSAVE_KEY);
 }
 
-export function download(filename: string, content: string, mime = 'text/plain'): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+export function download(filename: string, content: string | Uint8Array, mime = 'text/plain'): void {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type: mime }));
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;

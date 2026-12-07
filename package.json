@@ -1,7 +1,7 @@
 {
   "name": "afad-bim",
   "version": "0.1.0",
-  "description": "AFAD BIM — a browser-based BIM authoring tool inspired by Revit and aec-studio",
+  "description": "AFAD BIM \u2014 a browser-based BIM authoring tool inspired by Revit and aec-studio",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "app": "vite build && electron .",
-    "dist:win": "vite build && node scripts/package-win.mjs"
+    "dist:win": "vite build && node scripts/package-win.mjs",
+    "drawings": "vite build --ssr scripts/gen-drawings.ts --outDir build/.gen --emptyOutDir && node build/.gen/gen-drawings.js drawings-out"
   },
   "repository": {
     "type": "git",
@@ -24,14 +25,15 @@
   "homepage": "https://github.com/firdausfarhan344-alt/AFAD-B.I.M#readme",
   "devDependencies": {
     "@electron/packager": "^20.3.1",
+    "@tarikjabiri/dxf": "^2.10.1",
     "@types/three": "^0.187.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "resedit": "^3.1.1",
+    "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
-    "vitest": "^5.1.2",
-    "three": "^0.187.0"
+    "vitest": "^5.1.2"
   },
   "private": true,
   "type": "module",

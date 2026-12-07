@@ -13,6 +13,7 @@ import { debounce, formDialog, h, toast } from './ui/dom';
 import { ICONS } from './ui/icons';
 import { mountPalette, type Command, type ScriptCommand } from './ui/palette';
 import { mountProperties } from './ui/properties';
+import { openPublish } from './ui/publish';
 import { mountRibbon, TOOL_SHORTCUTS } from './ui/ribbon';
 import { mountSchedules } from './ui/schedules';
 import { PlanView, type PlanStatus } from './views/plan';
@@ -191,6 +192,9 @@ const file = {
     download(`${safeName(store.project.name)}.ifc`, exportIFC(store.project), 'application/x-step');
     toast('Exported IFC4');
   },
+  publish() {
+    openPublish(store);
+  },
   exportDXF() {
     const lvl = store.activeLevel;
     download(`${safeName(store.project.name)}_${safeName(lvl.name)}.dxf`, exportDXF(store.project, lvl.id), 'application/dxf');
@@ -243,7 +247,7 @@ $('filemenu').append(
   h('button', { class: 'btn', onclick: file.open }, 'Open'),
   h('button', { class: 'btn', onclick: file.save, title: 'Ctrl+S' }, 'Save'),
   h('button', { class: 'btn', onclick: file.exportIFC, title: 'Export the model as IFC4' }, 'Export IFC'),
-  h('button', { class: 'btn', onclick: file.exportDXF, title: 'Export the current floor plan as DXF' }, 'Export DXF'),
+  h('button', { class: 'btn primary', onclick: file.publish, title: 'Plans, elevations, sections and sheets → PDF / DXF / DWG (Ctrl+P)' }, 'Publish…'),
   h('button', { class: 'btn', onclick: file.generate, title: 'Parametric building generator' }, 'Generate…'),
 );
 
@@ -414,7 +418,8 @@ const commands = (): Command[] => [
   { id: 'open', title: 'Open project…', group: 'File', run: file.open },
   { id: 'save', title: 'Save project', group: 'File', keys: 'Ctrl S', run: file.save },
   { id: 'ifc', title: 'Export IFC4', group: 'File', run: file.exportIFC },
-  { id: 'dxf', title: 'Export floor plan DXF', group: 'File', run: file.exportDXF },
+  { id: 'publish', title: 'Publish drawings (PDF / DXF / DWG sheets)', group: 'File', run: file.publish },
+  { id: 'dxf', title: 'Export current floor plan DXF', group: 'File', run: file.exportDXF },
   { id: 'png', title: 'Save 3D screenshot (PNG)', group: 'File', icon: ICONS.camera, run: file.screenshot },
   { id: 'gen', title: 'Generate building…', group: 'Model', icon: ICONS.sparkle, run: file.generate },
   { id: 'demo', title: 'Load demo office building', group: 'Model', icon: ICONS.sparkle, run: () => generate({ name: 'AFAD Demo Office' }) },
@@ -537,6 +542,12 @@ window.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement;
   const typing = target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA';
   const mod = e.ctrlKey || e.metaKey;
+  if (document.querySelector('.publish-overlay')) return;
+  if (mod && e.key.toLowerCase() === 'p') {
+    e.preventDefault();
+    file.publish();
+    return;
+  }
   if (mod && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     palette.open();
