@@ -197,8 +197,10 @@ const file = {
     toast(`Exported ${lvl.name} plan as DXF`);
   },
   screenshot() {
+    const url = viewer.screenshot();
+    if (!url) return toast('3D view is not available on this computer');
     const a = document.createElement('a');
-    a.href = viewer.screenshot();
+    a.href = url;
     a.download = `${safeName(store.project.name)}_3d.png`;
     a.click();
   },

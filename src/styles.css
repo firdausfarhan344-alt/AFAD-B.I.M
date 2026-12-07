@@ -877,3 +877,13 @@ table.sched input {
     display: none;
   }
 }
+
+.no-webgl {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+}

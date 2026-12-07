@@ -34,6 +34,25 @@ npm test           # core unit tests (geometry, quantities, clash, IFC, DXF)
 npm run build      # type-check + production build into dist/
 ```
 
+## Windows desktop app (.exe)
+
+AFAD BIM also ships as a Windows desktop program (Electron) with the AFAD logo as its icon.
+
+```bash
+npm run dist:win   # builds into release/
+```
+
+This produces:
+
+- `release/AFAD-BIM-<version>-portable.exe`: a single file, no install needed. Double-click it to run.
+- `release/AFAD-BIM-<version>-win-x64.zip`: unzip it and run `AFAD BIM.exe`.
+
+The build works from Linux, macOS or Windows and needs no Wine. The icon is embedded with `resedit`.
+The executables are not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
+time you run one. Click **More info → Run anyway**.
+
+To run the desktop version locally without packaging it: `npm run app`.
+
 ## Keyboard shortcuts (Revit-style)
 
 | Keys | Action | Keys | Action |
@@ -70,6 +89,9 @@ src/
     viewer3d.ts    # Three.js 3D view
   ui/              # ribbon, project browser, properties, schedules, palette
   main.ts          # wiring, file menu, keyboard, command palette commands
+electron/main.cjs  # desktop (Electron) entry point
+scripts/package-win.mjs  # Windows .exe / .zip packaging
+build/icon.ico     # app icon (from the AFAD logo)
 tests/core.test.ts
 ```
 

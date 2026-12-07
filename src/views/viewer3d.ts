@@ -11,7 +11,7 @@ import type { Element, Project, Wall } from '../core/types';
 const T = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
 
 export class Viewer3D {
-  readonly renderer: THREE.WebGLRenderer;
+  private renderer: THREE.WebGLRenderer | null = null;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   readonly controls: OrbitControls;
@@ -38,18 +38,27 @@ export class Viewer3D {
   onPick: (id: string | null, additive: boolean) => void = () => {};
 
   constructor(private container: HTMLElement, private store: Store) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.localClippingEnabled = true;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    container.appendChild(this.renderer.domElement);
+    try {
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.localClippingEnabled = true;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.05;
+      container.appendChild(this.renderer.domElement);
+    } catch {
+      // No WebGL (old GPU/driver or disabled): keep the app usable without 3D.
+      this.renderer = null;
+      const msg = document.createElement('div');
+      msg.className = 'no-webgl';
+      msg.textContent = '3D view unavailable: this computer could not start WebGL graphics. The floor plan, schedules and exports still work. Updating your graphics driver usually fixes this.';
+      container.appendChild(msg);
+    }
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
     this.camera.position.set(40, 30, 40);
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls = new OrbitControls(this.camera, this.renderer?.domElement ?? container);
     this.controls.addEventListener('change', () => this.requestRender());
     this.controls.screenSpacePanning = true;
 
@@ -414,6 +423,7 @@ export class Viewer3D {
   }
 
   screenshot(): string {
+    if (!this.renderer) return '';
     this.render();
     return this.renderer.domElement.toDataURL('image/png');
   }
@@ -421,6 +431,7 @@ export class Viewer3D {
   // ---------- picking ----------
 
   private installPicking(): void {
+    if (!this.renderer) return;
     const el = this.renderer.domElement;
     let down: { x: number; y: number } | null = null;
     el.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
@@ -440,6 +451,7 @@ export class Viewer3D {
   }
 
   private pick(e: MouseEvent): THREE.Intersection | null {
+    if (!this.renderer) return null;
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster();
@@ -464,7 +476,7 @@ export class Viewer3D {
   private resize(): void {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h || !this.renderer) return;
     this.renderer.setSize(w, h);
     const firstSize = this.camera.aspect === 1;
     this.camera.aspect = w / h;
@@ -482,7 +494,7 @@ export class Viewer3D {
   }
 
   render(): void {
-    if (!this.container.clientWidth) return;
+    if (!this.container.clientWidth || !this.renderer) return;
     this.renderer.render(this.scene, this.camera);
   }
 }
