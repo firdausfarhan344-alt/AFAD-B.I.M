@@ -8,7 +8,11 @@ import { computeOTTV, DEFAULT_OTTV, orientationOf, ottvFor } from '../src/core/o
 import { sheetsToPDF } from '../src/core/pdf';
 import { sheetToSVG } from '../src/core/render';
 import { layoutSheet, sheetPaperPrims } from '../src/core/sheet';
-import { availableViews, defaultSections, sectionDrawing } from '../src/core/views';
+import { availableViews, defaultSections, nextSectionLabel, planDrawing, sectionDrawing, sectionsOf } from '../src/core/views';
+import { extentsOf, guessUnits, parseDXF, toUnderlay } from '../src/core/dxfimport';
+import { projectWorkbook } from '../src/core/report';
+import { parseProject, serialize } from '../src/core/storage';
+import { colName } from '../src/core/xlsx';
 import { convexOverlap, polygonArea, rectCorners, wallPieces } from '../src/core/geometry';
 import { compressGuid, exportIFC, ifcGuid, ifcGuidFor } from '../src/core/ifc';
 import { exportBCF } from '../src/core/bcf';
@@ -192,5 +196,102 @@ describe('BCF 2.1', () => {
     expect(view.getUint32(bytes.length - 22, true)).toBe(0x06054b50);
     expect(view.getUint16(bytes.length - 12, true)).toBe(2 + issues.length * 2);
     expect(crc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
+  });
+});
+
+describe('CAD import (DXF underlay)', () => {
+  it('reads back an exported DXF with units, blocks and dimensions', () => {
+    const p = generateBuilding({ storeys: 1 });
+    const parsed = parseDXF(exportDXF(p, p.levels[0].id));
+    expect(parsed.units).toBe('mm');
+    expect(parsed.layers).toContain('A-WALL');
+    expect(parsed.paths.length).toBeGreaterThan(100);
+    expect(parsed.texts.some((t) => t.s === '6000')).toBe(true); // dimension block text
+    const u = toUnderlay(parsed, 'plan', p.levels[0].id, 'u1', { units: 'auto', position: 'origin' });
+    const b = extentsOf(u.paths);
+    // the building is 24 m wide; the sheet around it is A1 at 1:50 (~42 m)
+    expect(b.maxX - b.minX).toBeGreaterThan(24);
+    expect(b.maxX - b.minX).toBeLessThan(60);
+  });
+
+  it('handles polylines with bulges, R12 POLYLINE, inserts and guessed units', () => {
+    const dxf = [
+      '0', 'SECTION', '2', 'BLOCKS',
+      '0', 'BLOCK', '2', 'SQ', '10', '0', '20', '0',
+      '0', 'LWPOLYLINE', '8', 'X', '90', '4', '70', '1', '10', '0', '20', '0', '10', '1000', '20', '0', '10', '1000', '20', '1000', '10', '0', '20', '1000',
+      '0', 'ENDBLK',
+      '0', 'ENDSEC',
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'LWPOLYLINE', '8', 'A', '90', '2', '70', '0', '10', '0', '20', '0', '42', '1', '10', '2000', '20', '0',
+      '0', 'POLYLINE', '8', 'B', '66', '1', '70', '0',
+      '0', 'VERTEX', '10', '0', '20', '5000', '0', 'VERTEX', '10', '8000', '20', '5000', '0', 'SEQEND',
+      '0', 'INSERT', '8', 'C', '2', 'SQ', '10', '3000', '20', '0', '41', '2', '42', '2', '50', '90',
+      '0', 'TEXT', '8', 'T', '10', '100', '20', '100', '40', '250', '1', 'HELLO',
+      '0', 'ENDSEC', '0', 'EOF',
+    ].join('\n');
+    const parsed = parseDXF(dxf);
+    expect(parsed.units).toBeNull();
+    expect(guessUnits(parsed)).toBe('mm');
+    expect(parsed.paths).toHaveLength(3);
+    const arc = parsed.paths[0].pts;
+    // semicircle bulge=1 from (0,0) to (2000,0): passes 1000 mm from the centre
+    const ys = arc.filter((_, i) => i % 2 === 1);
+    expect(Math.max(...ys.map(Math.abs))).toBeCloseTo(1000, 0);
+    const sq = parsed.paths[2];
+    expect(sq.closed).toBe(true);
+    // rotated 90° and scaled 2×: (1000,0) → (3000, 2000)
+    expect(sq.pts[2]).toBeCloseTo(3000);
+    expect(sq.pts[3]).toBeCloseTo(2000);
+    const u = toUnderlay(parsed, 'x', 'L', 'u', { units: 'auto', position: 'center', target: { x: 10, y: 10 } });
+    const b = extentsOf(u.paths);
+    expect((b.minX + b.maxX) / 2).toBeCloseTo(10);
+    expect(u.texts[0].h).toBeCloseTo(0.25);
+  });
+
+  it('rejects binary or non-DXF input', () => {
+    expect(() => parseDXF('AutoCAD Binary DXF\r\n\x1a\x00')).toThrow(/ASCII DXF/);
+  });
+});
+
+describe('sections, tags and Excel', () => {
+  it('uses user section lines and labels them', () => {
+    const p = generateBuilding({ storeys: 1 });
+    expect(sectionsOf(p).map((s) => s.label)).toEqual(['A', 'B']);
+    p.sections = [{ id: 's1', label: 'C', a: { x: 0, y: 2 }, b: { x: 30, y: 2 } }];
+    expect(availableViews(p).filter((v) => v.id.startsWith('sect-')).map((v) => v.title)).toEqual(['Section C-C']);
+    expect(nextSectionLabel(['A', 'B', 'D'])).toBe('C');
+    expect(nextSectionLabel(Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)))).toBe('AA');
+  });
+
+  it('tags doors and windows on plans', () => {
+    const p = generateBuilding({ storeys: 1 });
+    const d = planDrawing(p, p.levels[0].id, { scale: 100 });
+    expect(d.prims.some((x) => x.l === 'A-DOOR-IDEN' && x.t === 'text')).toBe(true);
+    expect(d.prims.some((x) => x.l === 'A-GLAZ-IDEN' && x.t === 'poly')).toBe(true);
+  });
+
+  it('writes an xlsx workbook with BOQ formulas', () => {
+    const bytes = projectWorkbook(generateBuilding({ storeys: 1 }));
+    const text = new TextDecoder().decode(bytes);
+    for (const part of ['[Content_Types].xml', 'xl/workbook.xml', 'xl/styles.xml', 'xl/worksheets/sheet2.xml']) expect(text).toContain(part);
+    expect(text).toContain('<f>C2*E2</f>');
+    expect(text).toContain('<sheet name="5D BOQ"');
+    expect(colName(0)).toBe('A');
+    expect(colName(27)).toBe('AB');
+  });
+});
+
+describe('project files', () => {
+  it('keep title block, OTTV settings, sections and underlays through save/open', () => {
+    const p = generateBuilding({ storeys: 1 });
+    p.meta = { client: 'MBPJ', revision: 'B' };
+    p.ottv = { sc: 0.5 };
+    p.sections = [{ id: 's', label: 'Z', a: { x: 0, y: 0 }, b: { x: 1, y: 0 } }];
+    p.underlays = [{ id: 'u', name: 'site', levelId: p.levels[0].id, visible: true, paths: [{ pts: [0, 0, 1, 1] }], texts: [] }];
+    const q = parseProject(serialize(p));
+    expect(q.meta).toEqual(p.meta);
+    expect(q.ottv).toEqual(p.ottv);
+    expect(q.sections).toEqual(p.sections);
+    expect(q.underlays).toEqual(p.underlays);
   });
 });

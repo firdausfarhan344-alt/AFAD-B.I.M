@@ -21,6 +21,10 @@ export function parseProject(text: string): Project {
     elements: p.elements,
     materials: { ...DEFAULT_MATERIALS, ...(p.materials ?? {}) },
     familyRates: p.familyRates ?? {},
+    ...(p.meta ? { meta: p.meta } : {}),
+    ...(p.ottv ? { ottv: p.ottv } : {}),
+    ...(Array.isArray(p.sections) ? { sections: p.sections } : {}),
+    ...(Array.isArray(p.underlays) ? { underlays: p.underlays } : {}),
   };
 }
 
@@ -28,7 +32,12 @@ export function autosave(p: Project): void {
   try {
     localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), project: p }));
   } catch {
-    /* storage full or unavailable */
+    // Storage full (large CAD underlays): keep the model itself safe without them.
+    try {
+      if (p.underlays?.length) localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), project: { ...p, underlays: [] } }));
+    } catch {
+      /* storage unavailable */
+    }
   }
 }
 
@@ -67,6 +76,32 @@ export function pickFile(accept: string): Promise<string> {
       const file = input.files?.[0];
       if (!file) return reject(new Error('No file chosen'));
       file.text().then(resolve, reject);
+    };
+    input.click();
+  });
+}
+
+/** Picks a file and returns its name and text (UTF-8, falling back to Windows-1252 for older CAD files). */
+export function pickNamedFile(accept: string): Promise<{ name: string; text: string }> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return reject(new Error('cancelled'));
+      try {
+        const buf = await file.arrayBuffer();
+        let text: string;
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+        } catch {
+          text = new TextDecoder('windows-1252').decode(buf);
+        }
+        resolve({ name: file.name, text });
+      } catch (e) {
+        reject(e);
+      }
     };
     input.click();
   });

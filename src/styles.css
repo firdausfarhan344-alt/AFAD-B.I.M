@@ -19,6 +19,7 @@
   --plan-dim: #7c8796;
   --plan-select: #4c9bff;
   --plan-annot: #e3a33d;
+  --plan-cad: #9a8fe0;
   --three-bg: #1a1f26;
   color-scheme: dark;
 }
@@ -38,6 +39,7 @@
   --plan-ink: #111820;
   --plan-cut: #3a4250;
   --plan-dim: #8a93a1;
+  --plan-cad: #6a5fb8;
   --plan-select: #1f6fe5;
   --plan-annot: #b86e00;
   --three-bg: #dfe5ec;
@@ -254,7 +256,10 @@ kbd {
   flex-direction: column;
   gap: 4px;
   justify-content: center;
-  min-width: 250px;
+  min-width: 210px;
+}
+.tool span {
+  white-space: nowrap;
 }
 .typesel select,
 .typesel .row {
@@ -863,6 +868,19 @@ table.sched input {
   transform: translateX(-50%) translateY(0);
 }
 
+@media (max-width: 1600px) {
+  .rgroup {
+    padding: 0 5px;
+  }
+  .tool {
+    min-width: 46px;
+    padding: 4px 4px;
+  }
+  .typesel {
+    min-width: 180px;
+  }
+}
+
 @media (max-width: 1100px) {
   #workspace {
     grid-template-columns: 220px 1fr 250px;
@@ -1047,5 +1065,18 @@ table.sched tr.warn td {
 .ottv-note {
   padding: 8px 10px;
   color: var(--muted);
+  font-size: 11px;
+}
+
+.item-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.btn.xs {
+  padding: 0 5px;
+  min-height: 0;
+  height: 20px;
   font-size: 11px;
 }

@@ -6,14 +6,9 @@ import {
   add, bandCorners, dist, dot, footprint, levelElevation, lineIntersection, norm, openingInterval, openingsOf, perp,
   polygonArea, polygonCentroid, rectCorners, scale as vscale, sub, wallDir, wallLength, wallPieces,
 } from './geometry';
-import type { Element, Grid, Project, Vec2, Wall } from './types';
+import type { Element, Grid, Project, SectionLine, Vec2, Wall } from './types';
 
-export interface SectionDef {
-  id: string;
-  label: string;
-  a: Vec2;
-  b: Vec2;
-}
+export type SectionDef = SectionLine;
 
 const mm = (m: number) => Math.round(m * 1000);
 const deg = (v: Vec2) => (Math.atan2(v.y, v.x) * 180) / Math.PI;
@@ -61,6 +56,19 @@ export function defaultSections(project: Project): SectionDef[] {
   ];
 }
 
+/** The project's section lines: user-drawn ones, else two defaults through the building. */
+export function sectionsOf(project: Project): SectionDef[] {
+  return project.sections ?? defaultSections(project);
+}
+
+/** Next free section label: A, B, … Z, AA, AB… */
+export function nextSectionLabel(used: string[]): string {
+  for (let i = 0; ; i++) {
+    const l = i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26));
+    if (!used.includes(l)) return l;
+  }
+}
+
 function viewTitle(prims: Prim[], title: string, scale: number, k: number): void {
   const box = primsBox(prims);
   if (!Number.isFinite(box.minX)) return;
@@ -74,6 +82,18 @@ function viewTitle(prims: Prim[], title: string, scale: number, k: number): void
 function gridBubble(prims: Prim[], c: Vec2, label: string, k: number): void {
   prims.push({ t: 'circle', l: 'S-GRID-IDEN', c, r: 4.5 * k });
   prims.push({ t: 'text', l: 'S-GRID-IDEN', p: c, h: 3.5 * k, s: label, align: 'c', valign: 'm' });
+}
+
+/** Revit-style opening tags: doors in a circle, windows in a hexagon. */
+function openingTag(prims: Prim[], kind: 'door' | 'window', mark: string, c: Vec2, k: number): void {
+  const h = 2.2 * k;
+  const r = Math.max(3.2 * k, (textWidth(mark, h) / 2) * 1.25);
+  if (kind === 'door') prims.push({ t: 'circle', l: 'A-DOOR-IDEN', c, r });
+  else {
+    const pts = Array.from({ length: 6 }, (_, i) => ({ x: c.x + r * 1.1 * Math.cos((i * Math.PI) / 3), y: c.y + r * 0.85 * Math.sin((i * Math.PI) / 3) }));
+    prims.push({ t: 'poly', l: 'A-GLAZ-IDEN', pts, closed: true });
+  }
+  prims.push({ t: 'text', l: kind === 'door' ? 'A-DOOR-IDEN' : 'A-GLAZ-IDEN', p: c, h, s: mark, align: 'c', valign: 'm' });
 }
 
 // ===================================================================
@@ -119,6 +139,7 @@ export function planDrawing(project: Project, levelId: string, opts: { scale: nu
       const start = add(el.a, vscale(d, s0));
       const side = op.flip ? -1 : 1;
       const rot = deg(d);
+      if (op.mark) openingTag(prims, op.kind, op.mark, add(add(el.a, vscale(d, (s0 + s1) / 2)), vscale(perp(d), -side * (el.thickness / 2 + 6 * k))), k);
       if (op.kind === 'window') {
         const name = `WIN-${mm(w)}-${mm(el.thickness)}`;
         const t = el.thickness;
@@ -575,7 +596,7 @@ export interface ViewSpec {
 
 /** Every drawing view the project can produce. */
 export function availableViews(project: Project): ViewSpec[] {
-  const sections = defaultSections(project);
+  const sections = sectionsOf(project);
   const views: ViewSpec[] = [];
   for (const l of [...project.levels].sort((a, b) => a.elevation - b.elevation)) {
     if (!project.elements.some((e) => e.levelId === l.id)) continue;

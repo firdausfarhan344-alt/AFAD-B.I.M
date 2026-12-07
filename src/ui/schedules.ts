@@ -3,6 +3,7 @@
 import { polygonArea } from '../core/geometry';
 import { computeOTTV, DEFAULT_OTTV } from '../core/ottv';
 import { boq, schedule, toCSV } from '../core/quantities';
+import { projectWorkbook } from '../core/report';
 import { safeName, download } from '../core/storage';
 import type { Store } from '../core/store';
 import type { Kind, OttvSettings } from '../core/types';
@@ -15,6 +16,10 @@ const TABS: [Tab, string][] = [
   ['column', 'Columns'], ['beam', 'Beams'], ['boq', '5D · Cost (BOQ)'], ['ottv', 'OTTV · MS 1525'],
 ];
 
+export function exportXLSX(store: Store): void {
+  download(`${safeName(store.project.name)}_Schedules.xlsx`, projectWorkbook(store.project, { author: store.project.meta?.drawnBy }), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
 export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(id: string): void }): { toggle(open?: boolean): void } {
   let tab: Tab = 'boq';
 
@@ -25,7 +30,8 @@ export function mountSchedules(root: HTMLElement, store: Store, hooks: { focus(i
       h('button', { class: 'btn icon ghost', title: 'Show/hide schedules', onclick: () => toggle(), html: ICONS.table }),
       h('div', { class: 'tabs' }, ...TABS.map(([t, label]) => h('button', { class: t === tab ? 'on' : '', onclick: () => { tab = t; toggle(true); render(); } }, label))),
       h('div', { class: 'spacer' }),
-      h('button', { class: 'btn small', onclick: exportCSV }, 'Export CSV'),
+      h('button', { class: 'btn small', onclick: exportCSV, title: 'This tab as CSV' }, 'Export CSV'),
+      h('button', { class: 'btn small', onclick: () => exportXLSX(store), title: 'Summary, 5D BOQ (with formulas), all schedules and OTTV in one Excel workbook' }, 'Export Excel'),
     );
     const body = h('div', { class: 'sched-body' });
     body.append(tab === 'boq' ? boqTable() : tab === 'ottv' ? ottvTable() : scheduleTable(tab));

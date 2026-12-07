@@ -9,8 +9,10 @@ import {
   openingsOf, perp, polygonArea, polygonCentroid, round, scale, segmentDistance, snapPoints, sub, translateElement,
   wallDir, wallLength, wallPieces, type BBox,
 } from '../core/geometry';
-import type { Store } from '../core/store';
-import type { Element, Grid, Opening, Vec2, Wall } from '../core/types';
+import { extentsOf } from '../core/dxfimport';
+import { uid, type Store } from '../core/store';
+import { nextSectionLabel, sectionsOf } from '../core/views';
+import type { Element, Grid, Opening, Underlay, Vec2, Wall } from '../core/types';
 
 type SnapKind = 'end' | 'mid' | 'center' | 'int' | 'vertex' | 'step';
 interface Snap {
@@ -31,6 +33,8 @@ export interface PlanStatus {
   snap?: string;
 }
 
+const UNDERLAY_CELL = 2;
+
 const SNAP_LABEL: Record<SnapKind, string> = {
   end: 'Endpoint', mid: 'Midpoint', center: 'Center', int: 'Intersection', vertex: 'Vertex', step: '',
 };
@@ -43,7 +47,7 @@ export class PlanView {
   private h = 0;
   scale = 28;
   center: Vec2 = { x: 12, y: 7.5 };
-  opts = { ortho: false, objectSnap: true, snapStep: 0.05, underlay: true };
+  opts = { ortho: false, objectSnap: true, snapStep: 0.05, underlay: true, sections: true, cad: true };
 
   private raw: Vec2 | null = null;
   private snap: Snap | null = null;
@@ -123,6 +127,12 @@ export class PlanView {
       const fp = footprint(el, this.store.project);
       if (fp) pts.push(...fp);
     }
+    if (this.opts.cad) {
+      for (const u of this.visibleUnderlays()) {
+        const b = extentsOf(u.paths);
+        if (Number.isFinite(b.minX)) pts.push({ x: b.minX, y: b.minY }, { x: b.maxX, y: b.maxY });
+      }
+    }
     if (pts.length === 0 || this.w === 0) {
       this.center = { x: 0, y: 0 };
       this.scale = 30;
@@ -130,7 +140,7 @@ export class PlanView {
       const b = bboxOf(pts);
       this.center = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
       this.scale = Math.min((this.w - 120) / Math.max(1, b.maxX - b.minX), (this.h - 120) / Math.max(1, b.maxY - b.minY));
-      this.scale = Math.max(2, Math.min(400, this.scale));
+      this.scale = Math.max(0.02, Math.min(400, this.scale));
     }
     this.requestRender();
   }
@@ -259,6 +269,7 @@ export class PlanView {
         });
       }
       for (const q of this.gridIntersections()) consider(q, 'int');
+      if (this.opts.cad && tol < 3) for (const q of this.underlaySnaps(p, tol)) consider(q.p, q.kind);
       for (const q of this.draft) consider(q, 'vertex');
       if (best) {
         const b = best as Snap;
@@ -280,6 +291,89 @@ export class PlanView {
     return { p, kind: 'step' };
   }
 
+  // ---------- CAD underlays ----------
+
+  private underlayCache = new WeakMap<Underlay, { path: Path2D; cells: Map<string, { p: Vec2; kind: SnapKind }[]> }>();
+
+  private underlayData(u: Underlay) {
+    let c = this.underlayCache.get(u);
+    if (c) return c;
+    const path = new Path2D();
+    const cells = new Map<string, { p: Vec2; kind: SnapKind }[]>();
+    const add = (x: number, y: number, kind: SnapKind) => {
+      const key = `${Math.floor(x / UNDERLAY_CELL)},${Math.floor(y / UNDERLAY_CELL)}`;
+      let list = cells.get(key);
+      if (!list) cells.set(key, (list = []));
+      list.push({ p: { x, y }, kind });
+    };
+    for (const pa of u.paths) {
+      const n = pa.pts.length / 2;
+      path.moveTo(pa.pts[0], pa.pts[1]);
+      for (let i = 1; i < n; i++) path.lineTo(pa.pts[i * 2], pa.pts[i * 2 + 1]);
+      if (pa.closed) path.closePath();
+      // endpoints of each straight segment; midpoints only for long ones (not arc facets)
+      for (let i = 0; i < n; i++) add(pa.pts[i * 2], pa.pts[i * 2 + 1], 'end');
+      for (let i = 0; i < n - 1 + (pa.closed ? 1 : 0); i++) {
+        const j = (i + 1) % n;
+        const ax = pa.pts[i * 2];
+        const ay = pa.pts[i * 2 + 1];
+        const bx = pa.pts[j * 2];
+        const by = pa.pts[j * 2 + 1];
+        if (n <= 5 || Math.hypot(bx - ax, by - ay) > 0.3) add((ax + bx) / 2, (ay + by) / 2, 'mid');
+      }
+    }
+    c = { path, cells };
+    this.underlayCache.set(u, c);
+    return c;
+  }
+
+  private visibleUnderlays(): Underlay[] {
+    return (this.store.project.underlays ?? []).filter((u) => u.visible && u.levelId === this.store.activeLevelId);
+  }
+
+  private underlaySnaps(p: Vec2, tol: number): { p: Vec2; kind: SnapKind }[] {
+    const out: { p: Vec2; kind: SnapKind }[] = [];
+    for (const u of this.visibleUnderlays()) {
+      const { cells } = this.underlayData(u);
+      for (let cx = Math.floor((p.x - tol) / UNDERLAY_CELL); cx <= Math.floor((p.x + tol) / UNDERLAY_CELL); cx++) {
+        for (let cy = Math.floor((p.y - tol) / UNDERLAY_CELL); cy <= Math.floor((p.y + tol) / UNDERLAY_CELL); cy++) {
+          const list = cells.get(`${cx},${cy}`);
+          if (list) out.push(...list);
+        }
+      }
+    }
+    return out;
+  }
+
+  private drawUnderlays(C: ReturnType<PlanView['colors']>): void {
+    const list = this.visibleUnderlays();
+    if (!this.opts.cad || !list.length) return;
+    const { ctx } = this;
+    ctx.save();
+    // world → screen as a canvas transform
+    ctx.setTransform(this.dpr * this.scale, 0, 0, -this.dpr * this.scale, this.dpr * (this.w / 2 - this.center.x * this.scale), this.dpr * (this.h / 2 + this.center.y * this.scale));
+    ctx.strokeStyle = C.cad;
+    ctx.lineWidth = 1 / this.scale;
+    ctx.globalAlpha = 0.9;
+    for (const u of list) ctx.stroke(this.underlayData(u).path);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = C.cad;
+    for (const u of list) {
+      for (const t of u.texts) {
+        const px = t.h * this.scale;
+        if (px < 5) continue;
+        const q = this.toScreen(t);
+        ctx.save();
+        ctx.translate(q.x, q.y);
+        ctx.rotate((-t.rot * Math.PI) / 180);
+        ctx.font = `${Math.min(px, 200).toFixed(1)}px Arial, sans-serif`;
+        ctx.fillText(t.s, 0, 0);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
   // ---------- pointer handling ----------
 
   private onWheel(e: WheelEvent): void {
@@ -287,7 +381,7 @@ export class PlanView {
     const m = this.local(e);
     const before = this.toWorld(m.x, m.y);
     const k = Math.pow(1.0018, -e.deltaY);
-    this.scale = Math.max(2, Math.min(600, this.scale * k));
+    this.scale = Math.max(0.05, Math.min(600, this.scale * k));
     const after = this.toWorld(m.x, m.y);
     this.center = add(this.center, sub(before, after));
     this.requestRender();
@@ -461,7 +555,7 @@ export class PlanView {
     const s = this.store;
     const lvl = s.activeLevel;
     const tool = s.tool;
-    const type = tool === 'select' || tool === 'measure' ? '' : s.activeType[tool];
+    const type = tool === 'select' || tool === 'measure' || tool === 'section' ? '' : s.activeType[tool];
 
     switch (tool) {
       case 'wall':
@@ -486,6 +580,20 @@ export class PlanView {
         } else {
           this.draft = [p];
         }
+        break;
+      }
+      case 'section': {
+        const last = this.draft[0];
+        if (last && dist(last, p) > 0.5) {
+          const current = sectionsOf(s.project);
+          const label = nextSectionLabel(current.map((c) => c.label));
+          s.transact((pr) => (pr.sections = [...current, { id: uid(), label, a: last, b: p }]));
+          this.draft = [];
+          this.status(`Section ${label}-${label} added — it is in Publish drawings`);
+          this.requestRender();
+          return;
+        }
+        this.draft = [p];
         break;
       }
       case 'slab':
@@ -591,6 +699,7 @@ export class PlanView {
       wall: n ? 'Click next point · type a length + Enter · Shift = ortho · Esc/right-click to finish' : 'Click the start point of the wall',
       beam: n ? 'Click next point · type a length + Enter · Esc to finish' : 'Click the start point of the beam',
       grid: n ? 'Click the end point of the grid line' : 'Click the start point of the grid line',
+      section: n ? 'Click the end point — the section looks to the left of the line you draw' : 'Click the start point of the section line',
       slab: n ? `${n} point(s) · click the first point, double-click or Enter to close the boundary` : 'Click the first corner of the floor boundary',
       room: n ? `${n} point(s) · click the first point, double-click or Enter to close the room` : 'Click the first corner of the room',
       column: 'Click to place a column (snaps to grid intersections)',
@@ -610,7 +719,7 @@ export class PlanView {
     const g = (n: string) => cs.getPropertyValue(n).trim();
     return {
       bg: g('--plan-bg'), grid: g('--plan-grid'), gridMajor: g('--plan-grid-major'), ink: g('--plan-ink'),
-      cut: g('--plan-cut'), dim: g('--plan-dim'), sel: g('--plan-select'), annot: g('--plan-annot'), accent: g('--accent'),
+      cut: g('--plan-cut'), dim: g('--plan-dim'), sel: g('--plan-select'), annot: g('--plan-annot'), accent: g('--accent'), cad: g('--plan-cad') || '#8a7fd0',
       panel: g('--panel'), text: g('--text'),
     };
   }
@@ -628,6 +737,8 @@ export class PlanView {
 
     const lvlId = s.activeLevelId;
     const onLevel = P.elements.filter((e) => e.levelId === lvlId);
+
+    this.drawUnderlays(C);
 
     // Underlay: level below, faint.
     if (this.opts.underlay) {
@@ -681,6 +792,7 @@ export class PlanView {
 
     // Grids
     for (const el of P.elements) if (el.kind === 'grid') this.drawGrid(el, C);
+    if (this.opts.sections || s.tool === 'section') for (const sec of sectionsOf(P)) this.drawSection(sec.a, sec.b, sec.label, C);
 
     // Walls (cut) with openings
     for (const el of onLevel) if (el.kind === 'wall') this.drawWall(el, C);
@@ -799,7 +911,9 @@ export class PlanView {
     const { ctx } = this;
     const a = this.toWorld(0, this.h);
     const b = this.toWorld(this.w, 0);
-    const step = this.scale > 40 ? 1 : this.scale > 8 ? 5 : 10;
+    // keep minor lines at least ~8 px apart at any zoom
+    let step = this.scale > 40 ? 1 : this.scale > 8 ? 5 : 10;
+    while (step * this.scale < 8) step *= 10;
     const major = step * 5;
     for (const [s, color] of [[step, C.grid], [major, C.gridMajor]] as const) {
       ctx.strokeStyle = color;
@@ -900,6 +1014,50 @@ export class PlanView {
     }
   }
 
+  /** Section line: dash-dot line, bubbles with the label and arrows in the view direction. */
+  private drawSection(a: Vec2, b: Vec2, label: string, C: ReturnType<PlanView['colors']>, preview = false): void {
+    const { ctx } = this;
+    if (dist(a, b) < 0.01) return;
+    const u = norm(sub(b, a));
+    const v = perp(u);
+    ctx.save();
+    ctx.strokeStyle = preview ? C.sel : C.annot;
+    ctx.fillStyle = preview ? C.sel : C.annot;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([14, 4, 3, 4]);
+    this.line(a, b);
+    ctx.setLineDash([]);
+    for (const end of [a, b]) {
+      const q = this.toScreen(end);
+      const r = 11;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      // arrow: triangle pointing along v (screen y is flipped)
+      const tip = { x: q.x + v.x * r * 2.1, y: q.y - v.y * r * 2.1 };
+      const s1 = { x: q.x + u.x * r * 0.9, y: q.y - u.y * r * 0.9 };
+      const s2 = { x: q.x - u.x * r * 0.9, y: q.y + u.y * r * 0.9 };
+      ctx.beginPath();
+      ctx.moveTo(tip.x, tip.y);
+      ctx.lineTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.closePath();
+      ctx.globalAlpha = 0.85;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = C.bg;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, r - 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = preview ? C.sel : C.annot;
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, q.x, q.y + 0.5);
+    }
+    ctx.restore();
+  }
+
   private drawGrid(el: Grid, C: ReturnType<PlanView['colors']>): void {
     const { ctx } = this;
     ctx.strokeStyle = C.annot;
@@ -963,6 +1121,9 @@ export class PlanView {
       this.line(a, p);
       ctx.setLineDash([]);
       this.dimension(a, p, width / 2 + 0.6, C, C.sel);
+    }
+    if (tool === 'section' && this.draft.length && p) {
+      this.drawSection(this.draft[0], p, nextSectionLabel(sectionsOf(s.project).map((c) => c.label)), C, true);
     }
     if ((tool === 'slab' || tool === 'room') && this.draft.length) {
       const pts = p ? [...this.draft, p] : this.draft;

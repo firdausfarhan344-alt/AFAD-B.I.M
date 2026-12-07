@@ -6,9 +6,10 @@ import { KIND_LABEL } from './core/families';
 import { computeOTTV } from './core/ottv';
 import { add, clampOpeningT, elementCenter, polygonCentroid, sub, wallLength } from './core/geometry';
 import { exportBCF, type BcfViewpoint } from './core/bcf';
+import { guessUnits, parseDXF, toUnderlay, type ImportUnits, type ParsedDXF } from './core/dxfimport';
 import { runChecks } from './core/clash';
 import { exportIFC } from './core/ifc';
-import { autosave, download, loadAutosave, parseProject, pickFile, safeName, serialize } from './core/storage';
+import { autosave, download, loadAutosave, parseProject, pickFile, pickNamedFile, safeName, serialize } from './core/storage';
 import { Store, uid } from './core/store';
 import type { Element, Kind, ToolId, Vec2, Wall } from './core/types';
 import { mountBrowser } from './ui/browser';
@@ -18,7 +19,7 @@ import { mountPalette, type Command, type ScriptCommand } from './ui/palette';
 import { mountProperties } from './ui/properties';
 import { openPublish } from './ui/publish';
 import { mountRibbon, TOOL_SHORTCUTS } from './ui/ribbon';
-import { mountSchedules } from './ui/schedules';
+import { exportXLSX, mountSchedules } from './ui/schedules';
 import { PlanView, type PlanStatus } from './views/plan';
 import { Viewer3D } from './views/viewer3d';
 
@@ -74,6 +75,8 @@ setMode(mode);
 // ---------- edit actions ----------
 
 const actions = {
+  importCAD: () => file.importCAD(),
+  publish: () => file.publish(),
   deleteSelection() {
     const n = store.selection.size;
     if (!n) return;
@@ -198,6 +201,42 @@ const file = {
   publish() {
     openPublish(store);
   },
+  async importCAD() {
+    let text: string;
+    let name = 'CAD';
+    try {
+      const picked = await pickNamedFile('.dxf');
+      text = picked.text;
+      name = picked.name.replace(/\.dxf$/i, '');
+    } catch (e) {
+      if ((e as Error).message !== 'cancelled') toast(`Could not read file: ${(e as Error).message}`);
+      return;
+    }
+    let parsed: ParsedDXF;
+    try {
+      parsed = parseDXF(text);
+    } catch (e) {
+      toast((e as Error).message);
+      return;
+    }
+    if (!parsed.paths.length && !parsed.texts.length) return toast('No drawable 2D entities found in this DXF');
+    const guess = guessUnits(parsed);
+    const v = await formDialog(`Import CAD: ${name}`, [
+      { key: 'units', label: 'Units', type: 'select', value: 'auto', options: [['auto', `Auto (${parsed.units ? 'from file' : 'guessed'}: ${guess})`], ['mm', 'Millimetres'], ['cm', 'Centimetres'], ['m', 'Metres'], ['in', 'Inches'], ['ft', 'Feet']] },
+      { key: 'position', label: 'Position', type: 'select', value: store.project.elements.length ? 'origin' : 'center', options: [['origin', 'CAD origin to model origin'], ['center', 'Centre on the model']] },
+      { key: 'level', label: 'Level', type: 'select', value: store.activeLevelId, options: store.project.levels.map((l) => [l.id, l.name] as [string, string]) },
+    ], 'Import');
+    if (!v) return;
+    const box = store.project.elements.length ? elementsCenter() : { x: 0, y: 0 };
+    const u = toUnderlay(parsed, name, String(v.level), uid(), { units: v.units as ImportUnits, position: v.position as 'origin' | 'center', target: box });
+    const { scale: _s, unitsUsed, ...underlay } = u;
+    store.transact((p) => (p.underlays = [...(p.underlays ?? []), underlay]));
+    if (v.level !== store.activeLevelId) store.setActiveLevel(String(v.level));
+    plan.opts.cad = true;
+    plan.zoomExtents();
+    const skipped = Object.entries(parsed.skipped).map(([k, n]) => `${n} ${k}`).join(', ');
+    toast(`Imported ${underlay.paths.length} lines and ${underlay.texts.length} texts (${unitsUsed})${skipped ? ` · skipped ${skipped}` : ''}`);
+  },
   exportBCF(issues = runChecks(store.project)) {
     if (!issues.length) return toast('No issues to export — the model is clean');
     const viewpoints = new Map<string, BcfViewpoint>();
@@ -240,6 +279,14 @@ const file = {
     generate(v as Record<string, number> & { name: string });
   },
 };
+
+function elementsCenter(): Vec2 {
+  const pts = store.project.elements.map((e) => elementCenter(e, store.project));
+  if (!pts.length) return { x: 0, y: 0 };
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+}
 
 function dataUrlBytes(url: string): Uint8Array {
   const bin = atob(url.slice(url.indexOf(',') + 1));
@@ -417,7 +464,7 @@ window.addEventListener('beforeunload', () => autosave(store.project));
 
 // ---------- command palette ----------
 
-const tools: [ToolId, string][] = [['select', 'Modify / Select'], ['measure', 'Measure'], ['wall', 'Wall'], ['door', 'Door'], ['window', 'Window'], ['slab', 'Floor'], ['room', 'Room'], ['column', 'Structural column'], ['beam', 'Beam'], ['grid', 'Grid']];
+const tools: [ToolId, string][] = [['select', 'Modify / Select'], ['measure', 'Measure'], ['section', 'Section line'], ['wall', 'Wall'], ['door', 'Door'], ['window', 'Window'], ['slab', 'Floor'], ['room', 'Room'], ['column', 'Structural column'], ['beam', 'Beam'], ['grid', 'Grid']];
 const keyFor = (t: ToolId) => Object.entries(TOOL_SHORTCUTS).find(([, v]) => v === t)?.[0];
 
 const commands = (): Command[] => [
@@ -444,6 +491,8 @@ const commands = (): Command[] => [
   { id: 'save', title: 'Save project', group: 'File', keys: 'Ctrl S', run: file.save },
   { id: 'ifc', title: 'Export IFC4', group: 'File', run: file.exportIFC },
   { id: 'bcf', title: 'Export clashes & issues as BCF 2.1', group: 'Coordinate', run: () => file.exportBCF() },
+  { id: 'xlsx', title: 'Export schedules, BOQ and OTTV to Excel (.xlsx)', group: 'File', run: () => exportXLSX(store) },
+  { id: 'importcad', title: 'Import CAD (DXF) underlay', group: 'File', run: () => file.importCAD() },
   { id: 'publish', title: 'Publish drawings (PDF / DXF / DWG sheets)', group: 'File', run: file.publish },
   { id: 'dxf', title: 'Export current floor plan DXF', group: 'File', run: file.exportDXF },
   { id: 'png', title: 'Save 3D screenshot (PNG)', group: 'File', icon: ICONS.camera, run: file.screenshot },

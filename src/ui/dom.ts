@@ -42,8 +42,10 @@ export const fmt = (n: number, d = 2): string =>
 export interface FormField {
   key: string;
   label: string;
-  type: 'number' | 'text';
+  type: 'number' | 'text' | 'select';
   value: number | string;
+  /** For 'select': [value, label] pairs. */
+  options?: [string, string][];
   step?: number;
   min?: number;
 }
@@ -52,7 +54,7 @@ export interface FormField {
 export function formDialog(title: string, fields: FormField[], okLabel = 'OK'): Promise<Record<string, number | string> | null> {
   return new Promise((resolve) => {
     const overlay = h('div', { class: 'overlay' });
-    const inputs = new Map<string, HTMLInputElement>();
+    const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
     const close = (val: Record<string, number | string> | null) => {
       overlay.remove();
       resolve(val);
@@ -67,9 +69,11 @@ export function formDialog(title: string, fields: FormField[], okLabel = 'OK'): 
     };
     const grid = h('div', { class: 'props-grid' });
     for (const f of fields) {
-      const input = h('input', { type: f.type, value: String(f.value), step: f.step, min: f.min });
+      const input: HTMLInputElement | HTMLSelectElement = f.type === 'select'
+        ? h('select', {}, ...(f.options ?? []).map(([v, l]) => h('option', { value: v, selected: v === String(f.value) }, l)))
+        : h('input', { type: f.type, value: String(f.value), step: f.step, min: f.min });
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') submit();
+        if ((e as KeyboardEvent).key === 'Enter') submit();
       });
       inputs.set(f.key, input);
       grid.append(h('label', {}, f.label), input);
@@ -90,7 +94,7 @@ export function formDialog(title: string, fields: FormField[], okLabel = 'OK'): 
       e.stopPropagation();
     });
     document.body.append(overlay);
-    (inputs.values().next().value as HTMLInputElement | undefined)?.focus();
+    (inputs.values().next().value as HTMLElement | undefined)?.focus();
   });
 }
 

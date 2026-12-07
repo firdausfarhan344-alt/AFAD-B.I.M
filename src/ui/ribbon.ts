@@ -9,15 +9,17 @@ export interface RibbonActions {
   deleteSelection(): void;
   duplicateSelection(): void;
   rotateSelection(): void;
+  importCAD(): void;
+  publish(): void;
 }
 
 export const TOOL_SHORTCUTS: Record<string, ToolId> = {
-  MD: 'select', ME: 'measure', WA: 'wall', DR: 'door', WN: 'window', RM: 'room', SB: 'slab', CL: 'column', BM: 'beam', GR: 'grid',
+  MD: 'select', ME: 'measure', WA: 'wall', DR: 'door', WN: 'window', RM: 'room', SB: 'slab', CL: 'column', BM: 'beam', GR: 'grid', SE: 'section',
 };
 const shortcutOf = (t: ToolId) => Object.entries(TOOL_SHORTCUTS).find(([, v]) => v === t)?.[0] ?? '';
 
 const TOOL_LABEL: Record<ToolId, string> = {
-  select: 'Modify', measure: 'Measure', wall: 'Wall', door: 'Door', window: 'Window', room: 'Room', slab: 'Floor', column: 'Column', beam: 'Beam', grid: 'Grid',
+  select: 'Modify', measure: 'Measure', wall: 'Wall', door: 'Door', window: 'Window', room: 'Room', slab: 'Floor', column: 'Column', beam: 'Beam', grid: 'Grid', section: 'Section',
 };
 
 export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, actions: RibbonActions): void {
@@ -46,6 +48,11 @@ export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, act
       ),
       group('Architecture', toolBtn('wall'), toolBtn('door'), toolBtn('window'), toolBtn('slab'), toolBtn('room')),
       group('Structure', toolBtn('column'), toolBtn('beam'), toolBtn('grid')),
+      group('View & output',
+        toolBtn('section'),
+        actionBtn('cad', 'Import CAD', 'Import a DXF drawing as an underlay to trace over', actions.importCAD),
+        actionBtn('publish', 'Publish', 'Plans, elevations, sections and sheets → PDF / DXF / DWG (Ctrl+P)', actions.publish),
+      ),
       group('Type', typeSelector()),
       group('Snapping', snapping()),
       group('History',
@@ -59,7 +66,7 @@ export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, act
     const sel = store.selected();
     const kinds = new Set(sel.map((e) => e.kind));
     // Edit the selected elements' type when a single kind is selected, else the active tool's type.
-    const editKind: Kind | null = kinds.size === 1 ? [...kinds][0] : store.tool !== 'select' && store.tool !== 'measure' ? store.tool : null;
+    const editKind: Kind | null = kinds.size === 1 ? [...kinds][0] : store.tool !== 'select' && store.tool !== 'measure' && store.tool !== 'section' ? store.tool : null;
     const box = h('div', { class: 'typesel' });
     if (!editKind) {
       box.append(h('select', { disabled: true }, h('option', {}, 'Pick a tool or select elements')));
@@ -95,7 +102,7 @@ export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, act
     for (const [v, l] of [[0, 'Off'], [0.01, '10 mm'], [0.05, '50 mm'], [0.1, '100 mm'], [0.5, '500 mm'], [1, '1 m']] as const) {
       step.append(h('option', { value: v, selected: plan.opts.snapStep === v }, l));
     }
-    const toggle = (label: string, key: 'ortho' | 'objectSnap' | 'underlay', title: string) =>
+    const toggle = (label: string, key: 'ortho' | 'objectSnap' | 'underlay' | 'sections' | 'cad', title: string) =>
       h('label', { class: 'row', title, style: { cursor: 'pointer' } },
         h('input', {
           type: 'checkbox',
@@ -113,6 +120,10 @@ export function mountRibbon(root: HTMLElement, store: Store, plan: PlanView, act
         toggle('Ortho', 'ortho', 'Constrain to 0°/90° (Shift inverts)'),
         toggle('Objects', 'objectSnap', 'Snap to endpoints, midpoints, grid intersections'),
         toggle('Underlay', 'underlay', 'Show the level below faintly'),
+      ),
+      h('div', { class: 'row', style: { gap: '10px' } },
+        toggle('Sections', 'sections', 'Show section lines on the plan'),
+        toggle('CAD', 'cad', 'Show imported CAD underlays (and snap to them)'),
       ),
     );
   };

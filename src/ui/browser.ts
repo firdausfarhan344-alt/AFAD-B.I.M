@@ -2,9 +2,10 @@
 // the coordination (clash + warnings) panel.
 
 import { runChecks, type Issue } from '../core/clash';
+import { sectionsOf } from '../core/views';
 import { FAMILIES, familyById, KIND_LABEL } from '../core/families';
 import type { Store } from '../core/store';
-import type { Kind } from '../core/types';
+import type { Kind, SectionLine } from '../core/types';
 import { debounce, formDialog, h, toast } from './dom';
 import { ICONS } from './icons';
 
@@ -42,11 +43,42 @@ export function mountBrowser(root: HTMLElement, store: Store, hooks: BrowserHook
         tabBtn('coord', 'Coordination', issues.length ? h('span', { class: `badge ${clashes ? 'bad' : 'warn'}` }, clashes || warnings) : null),
       ),
     );
-    if (tab === 'model') root.append(...modelTab());
+    if (tab === 'model') root.append(...modelTab().filter((x): x is HTMLDivElement => !!x));
     if (tab === 'library') root.append(...libraryTab());
     if (tab === 'coord') root.append(...coordTab());
     root.scrollTop = scroll;
   };
+
+  const sectionsPanel = () => {
+    const secs = sectionsOf(store.project);
+    const update = (fn: (list: SectionLine[]) => SectionLine[]) => store.transact((p) => (p.sections = fn(sectionsOf(p).map((x) => ({ ...x })))));
+    return h('div', { class: 'section' },
+      h('h3', {}, 'Sections', h('button', { class: 'btn small', title: 'Draw a section line on the plan (SE)', onclick: () => store.setTool('section') }, '+ Section')),
+      h('div', { class: 'list' }, ...secs.map((sec) =>
+        h('div', { class: 'item' },
+          h('span', { html: ICONS.section }), h('span', {}, `Section ${sec.label}-${sec.label}`),
+          h('span', { class: 'meta item-btns' },
+            h('button', { class: 'btn icon ghost xs', title: 'Flip the view direction', onclick: () => update((l) => l.map((x) => (x.id === sec.id ? { ...x, a: x.b, b: x.a } : x))) }, '⇄'),
+            h('button', { class: 'btn icon ghost xs', title: 'Delete section', onclick: () => update((l) => l.filter((x) => x.id !== sec.id)) }, '✕'))))),
+      project().sections ? null : h('div', { class: 'empty', style: { padding: '2px 8px' } }, 'Default sections — draw your own with + Section.'),
+    );
+  };
+
+  const underlaysPanel = () => {
+    const list = (store.project.underlays ?? []).filter((u) => u.levelId === store.activeLevelId);
+    if (!list.length) return null;
+    return h('div', { class: 'section' },
+      h('h3', {}, 'CAD underlays'),
+      h('div', { class: 'list' }, ...list.map((u) =>
+        h('div', { class: 'item' },
+          h('input', { type: 'checkbox', checked: u.visible, title: 'Show / hide', onchange: (e: Event) => store.transact((p) => { const x = p.underlays?.find((y) => y.id === u.id); if (x) x.visible = (e.target as HTMLInputElement).checked; }) }),
+          h('span', {}, u.name),
+          h('span', { class: 'meta item-btns' },
+            `${u.paths.length}`,
+            h('button', { class: 'btn icon ghost xs', title: 'Remove underlay', onclick: () => store.transact((p) => (p.underlays = (p.underlays ?? []).filter((y) => y.id !== u.id))) }, '✕'))))),
+    );
+  };
+  const project = () => store.project;
 
   const modelTab = () => {
     const levels = store.sortedLevels().reverse();
@@ -106,6 +138,8 @@ export function mountBrowser(root: HTMLElement, store: Store, hooks: BrowserHook
           h('div', { class: 'item', onclick: () => hooks.setMode('split'), html: `${ICONS.fit}<span>Plan + 3D (tiled)</span>` }),
         ),
       ),
+      sectionsPanel(),
+      underlaysPanel(),
       h('div', { class: 'section' },
         h('h3', {}, 'Levels / Floor plans', h('span', { class: 'row-btns' },
           h('button', { class: 'btn small', title: 'Add a level above the top level', onclick: addLevel, html: `+ Level` }),

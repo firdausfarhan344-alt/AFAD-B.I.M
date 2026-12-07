@@ -135,6 +135,41 @@ export interface Project {
   meta?: ProjectMeta;
   /** OTTV envelope settings (MS 1525). */
   ottv?: Partial<OttvSettings>;
+  /** User section lines (when absent, two default sections are generated). */
+  sections?: SectionLine[];
+  /** Imported CAD drawings shown under a level's plan for tracing. */
+  underlays?: Underlay[];
+}
+
+export interface SectionLine {
+  id: string;
+  label: string;
+  /** Looks to the left of a→b. */
+  a: Vec2;
+  b: Vec2;
+}
+
+export interface UnderlayPath {
+  /** Flat x,y list in metres. */
+  pts: number[];
+  closed?: boolean;
+}
+
+export interface UnderlayText {
+  x: number;
+  y: number;
+  h: number;
+  rot: number;
+  s: string;
+}
+
+export interface Underlay {
+  id: string;
+  name: string;
+  levelId: string;
+  visible: boolean;
+  paths: UnderlayPath[];
+  texts: UnderlayText[];
 }
 
 export interface ProjectMeta {
@@ -159,4 +194,4 @@ export interface OttvSettings {
   northDeg: number;
 }
 
-export type ToolId = 'select' | 'measure' | Kind;
+export type ToolId = 'select' | 'measure' | 'section' | Kind;
