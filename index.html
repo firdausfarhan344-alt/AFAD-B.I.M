@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AFAD BIM</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f7df6'/%3E%3Cpath d='M7 23V12l9-5 9 5v11l-9 4z' fill='none' stroke='white' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M16 7v20M7 12l9 5 9-5' fill='none' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="topbar">
+        <div class="brand">
+          <span class="logo">
+            <svg viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M7 23V12l9-5 9 5v11l-9 4z" fill="none" stroke="white" stroke-width="2.4" stroke-linejoin="round"/><path d="M16 7v20M7 12l9 5 9-5" fill="none" stroke="white" stroke-width="1.6"/></svg>
+          </span>
+          <span>AFAD <b>BIM</b></span>
+        </div>
+        <input id="projectName" class="project-name" spellcheck="false" title="Project name" />
+        <nav id="filemenu" class="menu"></nav>
+        <div class="spacer"></div>
+        <div id="viewmode" class="seg" role="tablist"></div>
+        <button id="paletteBtn" class="btn ghost" title="Command palette (Ctrl+K)">
+          <span>Search commands</span><kbd>Ctrl K</kbd>
+        </button>
+        <button id="themeBtn" class="btn icon" title="Toggle light/dark theme">◐</button>
+      </header>
+
+      <div id="ribbon"></div>
+
+      <main id="workspace">
+        <aside id="browser" class="panel"></aside>
+        <section id="views" class="mode-split">
+          <div id="planPane" class="pane">
+            <div class="pane-title"><span class="dot"></span><span id="planTitle">Floor Plan</span><span class="pane-hint" id="planHint"></span></div>
+            <canvas id="plan" tabindex="0"></canvas>
+            <div class="view-tools" id="planTools"></div>
+          </div>
+          <div id="viewPane" class="pane">
+            <div class="pane-title"><span class="dot cube"></span><span>3D View: {3D}</span></div>
+            <div id="three"></div>
+            <div class="view-tools" id="viewTools"></div>
+            <div id="sectionPanel" class="floating" hidden></div>
+          </div>
+        </section>
+        <aside id="props" class="panel"></aside>
+      </main>
+
+      <section id="schedulePanel" class="collapsed"></section>
+
+      <footer id="status"></footer>
+    </div>
+    <div id="palette" class="overlay" hidden></div>
+    <div id="toast"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

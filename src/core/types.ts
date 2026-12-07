@@ -1,0 +1,136 @@
+// Core BIM data model. All lengths are in metres; plan coordinates are (x, y),
+// elevations are measured upward (z). Every building element lives on a Level.
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export type Kind = 'wall' | 'column' | 'beam' | 'slab' | 'door' | 'window' | 'room' | 'grid';
+
+export type Discipline = 'Architecture' | 'Structure' | 'Annotation';
+
+export interface Level {
+  id: string;
+  name: string;
+  /** Elevation of the finished floor, in metres. */
+  elevation: number;
+  /** Floor-to-floor height; walls and columns default to this. */
+  height: number;
+}
+
+interface BaseElement {
+  id: string;
+  kind: Kind;
+  levelId: string;
+  /** Family type this instance was placed from (see families.ts). */
+  familyId: string;
+  mark: string;
+  comments: string;
+}
+
+export interface Wall extends BaseElement {
+  kind: 'wall';
+  a: Vec2;
+  b: Vec2;
+  thickness: number;
+  height: number;
+  baseOffset: number;
+  material: string;
+}
+
+export interface Column extends BaseElement {
+  kind: 'column';
+  pos: Vec2;
+  width: number;
+  depth: number;
+  height: number;
+  /** Rotation in degrees, counter-clockwise. */
+  rotation: number;
+  shape: 'rect' | 'round';
+  material: string;
+}
+
+export interface Beam extends BaseElement {
+  kind: 'beam';
+  a: Vec2;
+  b: Vec2;
+  width: number;
+  depth: number;
+  /** Top of beam, measured from the level elevation. */
+  topOffset: number;
+  material: string;
+}
+
+export interface Slab extends BaseElement {
+  kind: 'slab';
+  points: Vec2[];
+  thickness: number;
+  /** Top of slab, measured from the level elevation. */
+  offset: number;
+  material: string;
+}
+
+interface OpeningBase extends BaseElement {
+  /** The wall that hosts this opening. */
+  hostId: string;
+  /** Position of the opening centre along the host wall, 0..1. */
+  t: number;
+  width: number;
+  height: number;
+  sill: number;
+  /** Door swing / window side flip. */
+  flip: boolean;
+}
+
+export interface Door extends OpeningBase {
+  kind: 'door';
+}
+
+export interface Window extends OpeningBase {
+  kind: 'window';
+}
+
+export type Opening = Door | Window;
+
+export interface Room extends BaseElement {
+  kind: 'room';
+  points: Vec2[];
+  name: string;
+  number: string;
+}
+
+export interface Grid extends BaseElement {
+  kind: 'grid';
+  a: Vec2;
+  b: Vec2;
+  label: string;
+}
+
+export type Element = Wall | Column | Beam | Slab | Door | Window | Room | Grid;
+
+export type CostUnit = 'm3' | 'm2' | 'kg';
+
+export interface Material {
+  id: string;
+  name: string;
+  color: string;
+  /** Unit the material is measured in for cost (5D). */
+  unit: CostUnit;
+  rate: number;
+  /** kg/m3, used when unit is kg. */
+  density?: number;
+}
+
+export interface Project {
+  version: 1;
+  name: string;
+  currency: string;
+  levels: Level[];
+  elements: Element[];
+  materials: Record<string, Material>;
+  /** Unit-cost overrides for counted families (doors, windows). */
+  familyRates: Record<string, number>;
+}
+
+export type ToolId = 'select' | 'measure' | Kind;
